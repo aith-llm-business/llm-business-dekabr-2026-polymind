@@ -1,20 +1,18 @@
-"""Тесты чистой логики ядра: сборка гибридной выдачи и multi-query агрегация.
+"""Тесты чистой логики ядра: RRF-слияние, сборка выдачи, multi-query агрегация.
 
 Сервисы (embedder, qdrant) не участвуют — только детерминированные функции,
 поэтому тесты быстрые и не требуют поднятых контейнеров.
 """
 
-import math
-
 from qdrant_client.models import ScoredPoint
 
-from retrieval.kb_search import aggregate_variants, assemble_chunks
-from retrieval.qdrant_store import cosine_similarity
+from retrieval.kb_search import aggregate_variants, assemble_chunks, fuse_rrf
 from retrieval.schemas import RetrievedChunk
 
 
 def _point(chunk_id: str, score: float) -> ScoredPoint:
-    """Кандидат RRF-слияния: score здесь — ранговый балл слияния, не косинус."""
+    """Точка одного из каналов: score — косинус (dense) или BM25 (sparse),
+    в RRF-слиянии участвует только позиция в списке."""
     return ScoredPoint(
         id=f"00000000-0000-0000-0000-{chunk_id.zfill(12)}",
         version=1,
@@ -35,43 +33,65 @@ def _chunk(chunk_id: str, score: float) -> RetrievedChunk:
     )
 
 
-class TestCosineSimilarity:
-    def test_identical_vectors(self):
-        assert math.isclose(cosine_similarity([1.0, 2.0, 3.0], [1.0, 2.0, 3.0]), 1.0)
+def _ids(fused) -> list[str]:
+    return [c.point.payload["chunk_id"] for c in fused]
 
-    def test_orthogonal_vectors(self):
-        assert math.isclose(cosine_similarity([1.0, 0.0], [0.0, 1.0]), 0.0)
 
-    def test_unnormalized_vectors(self):
-        # Норма не влияет: (1, 0) и (3, 0) сонаправлены.
-        assert math.isclose(cosine_similarity([1.0, 0.0], [3.0, 0.0]), 1.0)
+class TestFuseRRF:
+    def test_both_channels_sum_ranks(self):
+        dense = [_point("alpha", 0.7), _point("beta", 0.5)]
+        sparse = [_point("beta", 10.0), _point("gamma", 8.0)]
+        # beta в обоих каналах (1/61 + 1/60), alpha только dense (1/60),
+        # gamma только sparse (1/61) — alpha обгоняет gamma по тай-брейку величины вклада.
+        assert _ids(fuse_rrf(dense, sparse, k=60)) == ["beta", "alpha", "gamma"]
 
-    def test_zero_vector(self):
-        assert cosine_similarity([0.0, 0.0], [1.0, 1.0]) == 0.0
+    def test_dense_score_from_dense_channel(self):
+        fused = fuse_rrf([_point("alpha", 0.7)], [_point("alpha", 10.0)], k=60)
+        assert fused[0].dense_score == 0.7
+
+    def test_sparse_only_keeps_zero_dense_score(self):
+        fused = fuse_rrf([_point("alpha", 0.7)], [_point("beta", 10.0)], k=60)
+        by_id = {c.point.payload["chunk_id"]: c for c in fused}
+        assert by_id["beta"].dense_score == 0.0
+        assert by_id["alpha"].dense_score == 0.7
+
+    def test_empty_channels(self):
+        assert fuse_rrf([], []) == []
+
+    def test_equal_scores_tiebreak_by_chunk_id(self):
+        # Оба кандидата — первые места своих каналов: баллы равны 1/60.
+        fused = fuse_rrf([_point("beta", 0.7)], [_point("alpha", 9.0)], k=60)
+        assert _ids(fused) == ["alpha", "beta"]
+
+    def test_k_controls_top_rank_dominance(self):
+        # x — устойчивый середняк (4-е место в обоих каналах), y и z0 —
+        # «счастливые» первые места по одному каналу (поровну 1/k, порядок
+        # между ними решает тай-брейк по id). k=2: верхушка из одиночных
+        # первых мест, x лишь третий (2/5 = 0.4). k=60: согласие каналов
+        # выводит x вперёд (2/63 ≈ 0.032 против 1/60 ≈ 0.017).
+        dense = [_point("z0", 0.1), _point("f1", 0.1), _point("f2", 0.1), _point("x", 0.6)]
+        sparse = [_point("y", 9.0), _point("s1", 8.0), _point("s2", 7.0), _point("x", 6.0)]
+        assert _ids(fuse_rrf(dense, sparse, k=2)[:3]) == ["y", "z0", "x"]
+        assert _ids(fuse_rrf(dense, sparse, k=60)[:2]) == ["x", "y"]
 
 
 class TestAssembleChunks:
-    def test_orders_by_rrf_with_id_tiebreak(self):
-        fused = [_point("beta", 0.03), _point("alpha", 0.03), _point("gamma", 0.05)]
-        chunks = assemble_chunks(fused, {"gamma": 0.4, "alpha": 0.6, "beta": 0.5}, limit=10)
-        # Порядок по RRF, при равных баллах — по chunk_id.
-        assert [chunk.chunk_id for chunk in chunks] == ["gamma", "alpha", "beta"]
-
     def test_score_is_dense_cosine_not_rrf(self):
-        # Порядок гибридный, score — dense-косинус: может не совпадать с порядком.
-        fused = [_point("alpha", 0.05), _point("beta", 0.03)]
-        chunks = assemble_chunks(fused, {"alpha": 0.4, "beta": 0.7}, limit=10)
-        assert [chunk.chunk_id for chunk in chunks] == ["alpha", "beta"]
-        assert [chunk.score for chunk in chunks] == [0.4, 0.7]
+        # Порядок гибридный (по RRF), score — dense-косинус: не обязан
+        # убывать вместе с порядком.
+        dense = [_point("alpha", 0.4), _point("gamma", 0.7)]
+        sparse = [_point("beta", 10.0)]
+        chunks = assemble_chunks(fuse_rrf(dense, sparse, k=60), limit=3)
+        assert [c.chunk_id for c in chunks] == ["alpha", "beta", "gamma"]
+        assert [c.score for c in chunks] == [0.4, 0.0, 0.7]
 
     def test_cuts_to_limit(self):
-        fused = [_point(f"c{i:02d}", 0.05 - i * 0.001) for i in range(8)]
-        dense_scores = {point.payload["chunk_id"]: 0.5 for point in fused}
-        assert len(assemble_chunks(fused, dense_scores, limit=3)) == 3
+        dense = [_point(f"c{i:02d}", 0.5 - i * 0.01) for i in range(8)]
+        assert len(assemble_chunks(fuse_rrf(dense, [], k=60), limit=3)) == 3
 
-    def test_missing_dense_score_is_zero(self):
-        chunks = assemble_chunks([_point("alpha", 0.05)], {}, limit=10)
-        assert chunks[0].score == 0.0
+    def test_dense_scores_rounded(self):
+        chunks = assemble_chunks(fuse_rrf([_point("alpha", 0.123456789)], [], k=60), limit=5)
+        assert chunks[0].score == 0.123457
 
 
 class TestAggregateVariants:

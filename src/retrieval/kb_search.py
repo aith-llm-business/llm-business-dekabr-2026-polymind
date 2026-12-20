@@ -14,7 +14,7 @@ from pathlib import Path
 from qdrant_client.models import ScoredPoint
 
 from retrieval.embedder import EmbedderClient
-from retrieval.qdrant_store import COLLECTION_NAME, fetch_dense_scores, get_client, search_hybrid
+from retrieval.qdrant_store import COLLECTION_NAME, get_client, search_dense, search_sparse
 from retrieval.schemas import DEFAULT_TOP_K, MAX_TOP_K, RetrievedChunk, SearchKBRequest
 
 # Заголовок раздела с якорем в конце строки: "## Срок возврата товара {#return-period}"
@@ -29,8 +29,15 @@ VOTE_BOOST = float(os.getenv("RETRIEVAL_VOTE_BOOST", "0.05"))
 THRESHOLD_RATIO = float(os.getenv("RETRIEVAL_THRESHOLD_RATIO", "0.8"))
 
 # Глубина выборки каждого канала гибридного поиска (dense и sparse) и размер
-# пула RRF-слияния: слияние ранжирует объединённую выдачу, из неё берётся топ-k.
+# пула слияния: слияние ранжирует объединённую выдачу, из неё берётся топ-k.
 CHANNEL_LIMIT = int(os.getenv("RETRIEVAL_CHANNEL_LIMIT", "24"))
+
+# Константа RRF-слияния: вклад места в списке канала равен 1 / (k + место),
+# ранги с нуля. Классическое значение 60 (Cormack et al., 2009) сглаживает
+# кривую вклада. Малый k (у серверного Fusion.RRF Qdrant зашито 2) резко
+# повышает вес первых мест: одиночный «счастливый» термин из BM25 способен
+# обгонять семантически сильных кандидатов.
+RRF_K = float(os.getenv("RETRIEVAL_RRF_K", "60"))
 
 
 @dataclass(frozen=True)
@@ -131,12 +138,13 @@ def search_kb(
     """Публичный вход компонента: запрос → топ-k фрагментов с оценками.
 
     Гибридный поиск: dense-канал (FRIDA) плюс sparse-канал (BM25), слияние
-    RRF на стороне Qdrant. Порядок выдачи — гибридный (по RRF), score —
-    dense-косинус, то есть семантическая уверенность на привычной шкале
-    (см. assemble_chunks). Детерминирован: точный поиск в обоих каналах и
-    тай-брейк по id дают одинаковую выдачу для одинакового запроса.
-    Аргументы валидируются той же моделью, из которой собрана JSON-схема
-    инструмента агента, — форма вызова совпадает с будущим tool calling.
+    RRF в ядре (fuse_rrf, константа k — RETRIEVAL_RRF_K). Порядок выдачи —
+    гибридный (по RRF), score — dense-косинус, то есть семантическая
+    уверенность на привычной шкале (см. assemble_chunks). Детерминирован:
+    точный поиск в обоих каналах и тай-брейк по id дают одинаковую выдачу
+    для одинакового запроса. Аргументы валидируются той же моделью, из
+    которой собрана JSON-схема инструмента агента, — форма вызова совпадает
+    с будущим tool calling.
     """
     request = SearchKBRequest(query=query, top_k=min(top_k, MAX_TOP_K))
     client = embedder or EmbedderClient()
@@ -146,42 +154,84 @@ def search_kb(
 def _fetch_hybrid(query: str, limit: int, embedder: EmbedderClient, collection: str) -> list[RetrievedChunk]:
     """Гибридная выборка по одному запросу.
 
-    Оба канала (dense и sparse) ищутся с запасом channel_limit, Qdrant сливает
-    их через RRF, для кандидатов слияния досчитывается dense-косинус, итог
-    режется до limit. channel_limit не меньше CHANNEL_LIMIT, чтобы слияние
-    работало по репрезентативному пулу даже при маленьком limit."""
+    Оба канала (dense и sparse) ищутся с запасом channel_limit, списки
+    сливаются RRF (fuse_rrf), итог режется до limit. channel_limit не меньше
+    CHANNEL_LIMIT, чтобы слияние работало по репрезентативному пулу даже при
+    маленьком limit. Dense-косинус приходит прямо из dense-поиска, отдельный
+    запрос за векторами кандидатов не нужен."""
     dense_vector = embedder.get_embeddings([query], "search_query")[0]
     sparse_vector = embedder.get_sparse_embeddings([query])[0]
     qdrant = get_client()
     try:
         channel_limit = max(limit, CHANNEL_LIMIT)
-        fused = search_hybrid(
-            dense_vector, sparse_vector, channel_limit=channel_limit, collection=collection, client=qdrant
-        )
-        if not fused:
+        dense_points = search_dense(dense_vector, channel_limit, collection=collection, client=qdrant)
+        sparse_points = search_sparse(sparse_vector, channel_limit, collection=collection, client=qdrant)
+        if not dense_points and not sparse_points:
             return []
-        dense_scores = fetch_dense_scores(
-            [str(point.id) for point in fused], dense_vector, collection=collection, client=qdrant
-        )
-        return assemble_chunks(fused, dense_scores, limit)
+        return assemble_chunks(fuse_rrf(dense_points, sparse_points), limit)
     finally:
         qdrant.close()
 
 
-def assemble_chunks(fused: list[ScoredPoint], dense_scores: dict[str, float], limit: int) -> list[RetrievedChunk]:
-    """Собирает RetrievedChunk из пула RRF-слияния (чистая функция — под тесты).
+@dataclass(frozen=True)
+class FusedCandidate:
+    """Кандидат слияния: точка с payload, её dense-косинус и RRF-балл."""
 
-    Порядок — по RRF-score, при равенстве — по chunk_id (детерминизм).
-    score фрагмента — честный dense-косинус из dense_scores: он означает
-    «насколько запрос семантически близок к фрагменту», поэтому может не быть
-    монотонным вместе с гибридным порядком (лексическое совпадение поднимает
-    фрагмент выше его семантической уверенности). Кандидат без dense-вектора
-    получает 0.0 — порог отсечения такой фрагмент отфильтрует."""
-    ordered = sorted(fused, key=lambda point: (-point.score, (point.payload or {}).get("chunk_id", str(point.id))))
+    point: ScoredPoint
+    dense_score: float
+    rrf_score: float
+
+
+def fuse_rrf(
+    dense_points: list[ScoredPoint], sparse_points: list[ScoredPoint], k: float | None = None
+) -> list[FusedCandidate]:
+    """RRF-слияние двух ранжирующих списков (чистая функция — под тесты).
+
+    Балл кандидата — сумма вкладов 1 / (k + место) по каналам (ранги с нуля);
+    значения близости каналов не участвуют, потому что ранги сравнимы между
+    каналами, а косинус и BM25-скор имеют разные масштабы. Порядок результата
+    — по баллу, при равенстве — по chunk_id (детерминизм). Кандидат, найденный
+    только sparse, сохраняется с dense_score=0.0 — порог отсечения отфильтрует
+    его на уровне агрегации."""
+    if k is None:
+        k = RRF_K
+    rrf_scores: dict[str, float] = {}
+    dense_by_id: dict[str, ScoredPoint] = {}
+    sparse_by_id: dict[str, ScoredPoint] = {}
+    for rank, point in enumerate(dense_points):
+        point_id = str(point.id)
+        rrf_scores[point_id] = rrf_scores.get(point_id, 0.0) + 1.0 / (k + rank)
+        dense_by_id[point_id] = point
+    for rank, point in enumerate(sparse_points):
+        point_id = str(point.id)
+        rrf_scores[point_id] = rrf_scores.get(point_id, 0.0) + 1.0 / (k + rank)
+        sparse_by_id[point_id] = point
+
+    candidates = []
+    for point_id, rrf_score in rrf_scores.items():
+        dense_point = dense_by_id.get(point_id)
+        candidates.append(
+            FusedCandidate(
+                point=dense_point or sparse_by_id[point_id],
+                dense_score=dense_point.score if dense_point else 0.0,
+                rrf_score=rrf_score,
+            )
+        )
+    candidates.sort(key=lambda c: (-c.rrf_score, (c.point.payload or {}).get("chunk_id", str(c.point.id))))
+    return candidates
+
+
+def assemble_chunks(fused: list[FusedCandidate], limit: int) -> list[RetrievedChunk]:
+    """Собирает RetrievedChunk из пула слияния (чистая функция — под тесты).
+
+    Порядок уже задан fuse_rrf (гибридный). score фрагмента — dense-косинус:
+    семантическая уверенность на шкале порога «нет в базе», поэтому может не
+    быть монотонной вместе с гибридным порядком (лексическое совпадение
+    поднимает фрагмент выше его семантической уверенности)."""
     chunks = []
-    for point in ordered[:limit]:
-        chunk = _to_chunk(point)
-        chunks.append(chunk.model_copy(update={"score": round(dense_scores.get(chunk.chunk_id, 0.0), 6)}))
+    for candidate in fused[:limit]:
+        chunk = _to_chunk(candidate.point)
+        chunks.append(chunk.model_copy(update={"score": round(candidate.dense_score, 6)}))
     return chunks
 
 

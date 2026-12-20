@@ -28,6 +28,12 @@ DEVICE = os.getenv("EMBEDDING_DEVICE", "cpu")
 MODEL_NAME = os.getenv("EMBEDDING_MODEL", "ai-forever/FRIDA")
 SPARSE_MODEL_NAME = os.getenv("EMBEDDING_SPARSE_MODEL", "Qdrant/bm25")
 SPARSE_LANGUAGE = os.getenv("EMBEDDING_SPARSE_LANGUAGE", "russian")
+# Средняя длина документа корпуса в токенах после стоп-слов и стемминга —
+# параметр нормировки длины BM25 (doc_len / avg_len в формуле скоринга).
+# Замер корпуса data/kb токенизатором модели 2026-12-20: 36.5 (21–57);
+# дефолт fastembed 256 рассчитан на другой масштаб и размывает нормировку.
+# При смене корпуса — перемерить.
+SPARSE_AVG_LEN = float(os.getenv("EMBEDDING_SPARSE_AVG_LEN", "37"))
 CACHE_DIR = os.getenv("EMBEDDING_CACHE_DIR", "/app/cache")
 EMBEDDER_PORT = int(os.getenv("EMBEDDER_PORT", "8100"))
 MAX_BATCH_SIZE = int(os.getenv("EMBEDDING_MAX_BATCH", "64"))
@@ -52,9 +58,14 @@ async def lifespan(app: FastAPI):
     model = SentenceTransformer(MODEL_NAME, device=DEVICE)
     dim = model.get_sentence_embedding_dimension()
     print(f"[embedder] Модель загружена, размерность вектора: {dim}")
-    print(f"[embedder] Загружаю sparse-модель {SPARSE_MODEL_NAME} ({SPARSE_LANGUAGE})...")
-    sparse_model = SparseTextEmbedding(model_name=SPARSE_MODEL_NAME, language=SPARSE_LANGUAGE, cache_dir=CACHE_DIR)
-    print("[embedder] Sparse-модель готова (локальная, без скачивания весов).")
+    print(f"[embedder] Загружаю sparse-модель {SPARSE_MODEL_NAME} ({SPARSE_LANGUAGE}, avg_len={SPARSE_AVG_LEN:.0f})...")
+    sparse_model = SparseTextEmbedding(
+        model_name=SPARSE_MODEL_NAME,
+        language=SPARSE_LANGUAGE,
+        avg_len=SPARSE_AVG_LEN,
+        cache_dir=CACHE_DIR,
+    )
+    print("[embedder] Sparse-модель готова.")
     yield
     print("[embedder] Останавливаюсь.")
 

@@ -1,25 +1,23 @@
 """Обёртка над Qdrant для коллекции kb_docs.
 
 Гибридный поиск: у каждой точки два именованных вектора — dense (эмбеддинг
-FRIDA, Cosine) и sparse (BM25 через fastembed в embedder-сервисе). Веса IDF
-для sparse-канала досчитывает Qdrant по коллекции (Modifier.IDF). Слияние
-ранжированных списков — RRF (reciprocal rank fusion) на стороне Qdrant.
+FRIDA, Cosine) и sparse (BM25 через fastembed в embedder-сервисе; веса IDF
+досчитывает Qdrant, в конфиге коллекции Modifier.IDF). Здесь живут только
+точные поиски двух каналов: RRF-слияние списков делает ядро
+(kb_search.fuse_rrf), потому что константа k серверного Fusion.RRF не
+настраивается, а нам нужно крутить её через env.
 Имя коллекции kb_docs зафиксировано в архитектуре (инструмент
 ProductExpertAgent ищет именно в ней).
 """
 
-import math
 import os
 import uuid
 
 from qdrant_client import QdrantClient
 from qdrant_client.models import (
     Distance,
-    Fusion,
-    FusionQuery,
     Modifier,
     PointStruct,
-    Prefetch,
     ScoredPoint,
     SearchParams,
     SparseIndexParams,
@@ -86,91 +84,53 @@ def upsert_points(
     return uploaded
 
 
-def search_hybrid(
+def search_dense(
     dense_vector: list[float],
-    sparse_vector: SparseVector,
-    channel_limit: int,
+    limit: int,
     collection: str = COLLECTION_NAME,
     client: QdrantClient | None = None,
     url: str | None = None,
 ) -> list[ScoredPoint]:
-    """Гибридный поиск: оба канала ищут точно (exact=True, без приближённого
-    HNSW — детерминизм для eval), слияние — RRF на стороне Qdrant. score в
-    ответе — ранговый балл RRF, он безразмерный: уверенность в релевантности
-    считается отдельно по dense-векторам (fetch_dense_scores). Пустой sparse
-    (запрос из одних стоп-слов) — валидный случай: ищем только по dense."""
+    """Точный поиск по dense-каналу (без приближённого HNSW — детерминизм для
+    eval). score — косинус, мера семантической близости: на её шкале живут
+    порог отсечения «нет в базе» и бусты multi-query."""
     own_client = client or get_client(url)
     try:
-        prefetches = [
-            Prefetch(
-                query=dense_vector,
-                using=DENSE_VECTOR_NAME,
-                limit=channel_limit,
-                params=SearchParams(exact=True),
-            )
-        ]
-        if sparse_vector.indices:
-            prefetches.append(
-                Prefetch(
-                    query=sparse_vector,
-                    using=SPARSE_VECTOR_NAME,
-                    limit=channel_limit,
-                    params=SearchParams(exact=True),
-                )
-            )
-        result = own_client.query_points(
+        return own_client.query_points(
             collection_name=collection,
-            prefetch=prefetches,
-            query=FusionQuery(fusion=Fusion.RRF),
-            limit=channel_limit,
+            query=dense_vector,
+            using=DENSE_VECTOR_NAME,
+            limit=limit,
             with_payload=True,
-        )
-        return result.points
+            search_params=SearchParams(exact=True),
+        ).points
     finally:
         if own_client is not client:
             own_client.close()
 
 
-def fetch_dense_scores(
-    ids: list[str],
-    dense_vector: list[float],
+def search_sparse(
+    sparse_vector: SparseVector,
+    limit: int,
     collection: str = COLLECTION_NAME,
     client: QdrantClient | None = None,
     url: str | None = None,
-) -> dict[str, float]:
-    """Честный dense-косинус для кандидатов RRF-слияния.
-
-    RRF-score — ранговый балл без физического смысла, а порог отсечения
-    «нет в базе» (RETRIEVAL_MIN_SCORE) и бусты multi-query живут на шкале
-    косинуса. Поэтому для каждого кандидата достаём сохранённый dense-вектор
-    и считаем косинус с вектором запроса; кандидат без вектора получает 0.0."""
-    if not ids:
-        return {}
+) -> list[ScoredPoint]:
+    """Точный поиск по sparse-каналу (BM25, IDF-веса на стороне Qdrant).
+    Пустой вектор (запрос из одних стоп-слов) — валидный случай, совпадений
+    нет: возвращаем пустой список, а не ошибку."""
+    if not sparse_vector.indices:
+        return []
     own_client = client or get_client(url)
     try:
-        records = own_client.retrieve(collection_name=collection, ids=ids, with_payload=True, with_vectors=True)
+        return own_client.query_points(
+            collection_name=collection,
+            query=sparse_vector,
+            using=SPARSE_VECTOR_NAME,
+            limit=limit,
+            with_payload=True,
+            search_params=SearchParams(exact=True),
+        ).points
     finally:
         if own_client is not client:
             own_client.close()
-    # Ключ результата — chunk_id из payload: assemble_chunks читает скоры по нему.
-    scores: dict[str, float] = {}
-    for record in records:
-        vector = (record.vector or {}).get(DENSE_VECTOR_NAME)
-        chunk_id = (record.payload or {}).get("chunk_id", str(record.id))
-        scores[chunk_id] = cosine_similarity(dense_vector, vector) if vector else 0.0
-    return scores
-
-
-def cosine_similarity(a: list[float], b: list[float]) -> float:
-    """Косинус без numpy: ~1500 размерностей на десятки кандидатов за прогон —
-    цена копеечная, а тяжёлых зависимостей в ядре прибавлять не хочется."""
-    dot = 0.0
-    norm_a = 0.0
-    norm_b = 0.0
-    for x, y in zip(a, b, strict=True):
-        dot += x * y
-        norm_a += x * x
-        norm_b += y * y
-    if norm_a == 0.0 or norm_b == 0.0:
-        return 0.0
-    return dot / math.sqrt(norm_a * norm_b)

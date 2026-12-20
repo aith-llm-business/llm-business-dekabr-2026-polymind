@@ -36,6 +36,9 @@ services:
       - EMBEDDING_MODEL=${EMBEDDING_MODEL:-ai-forever/FRIDA}
       # cpu|cuda: cuda требует CUDA-образа и nvidia-container-toolkit на хосте
       - EMBEDDING_DEVICE=${EMBEDDING_DEVICE:-cpu}
+      # Средняя длина фрагмента корпуса в токенах BM25 (нормировка длины);
+      # перемерять при изменении корпуса (см. комментарий в services/embedder/app.py)
+      - EMBEDDING_SPARSE_AVG_LEN=${EMBEDDING_SPARSE_AVG_LEN:-37}
       - HF_HOME=/app/cache
     volumes:
       # Кэш весов модели: без него контейнер качает ~3.3 ГБ при каждом пересоздании
