@@ -1,0 +1,51 @@
+# Ядро поиска по базе знаний «Витрина» (src/retrieval) и общие группы зависимостей.
+# Сервисы (services/) собирают свои образы из этого же файла: образ embedder
+# ставит `.[embedder]`, образы indexer и eval — `.` (ядро без тяжёлых зависимостей).
+# Тяжёлый sentence-transformers живёт только в embedder — клиентам он не нужен:
+# они получают эмбеддинги по HTTP.
+[project]
+name = "retrieval-core"
+version = "0.1.0"
+description = "Ядро поиска по базе знаний «Витрина»: нарезка, клиенты embedder/Qdrant, search_kb"
+requires-python = ">=3.11"
+dependencies = [
+    "pydantic>=2.7",
+    "httpx>=0.27",
+    # Верхняя граница под версию qdrant-сервера в docker-compose (v1.14.1):
+    # клиент младше/старше чем на 1 minor версии предупреждает о несовместимости
+    "qdrant-client>=1.14,<1.15",
+]
+
+[project.optional-dependencies]
+# Зависимости сервиса эмбеддингов (services/embedder); torch подтягивается
+# сам как зависимость sentence-transformers. fastembed — sparse-канал
+# гибридного поиска: BM25 (модель Qdrant/bm25, русский стеммер и стоп-слова),
+# IDF досчитывает Qdrant (Modifier.IDF в конфиге коллекции).
+embedder = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "sentence-transformers>=3.0",
+    "fastembed>=0.7",
+]
+dev = [
+    "pytest>=8",
+    "ruff>=0.6",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/retrieval"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+extend-exclude = [".zcode"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

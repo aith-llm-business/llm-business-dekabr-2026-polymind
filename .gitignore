@@ -1,22 +1,54 @@
-# Добавьте правила для локальных файлов проекта, например артефактов сборки.
 # Окружение и секреты
 .env
 .env.*
 !.env.example
 
-# Python
+# Python: кэш, байткод, виртуальные окружения
 __pycache__/
 *.py[cod]
 .venv/
 venv/
+
+# Сборка и упаковка (pyproject / pip / uv)
+build/
+dist/
+*.egg-info/
+.eggs/
+
+# Тесты, типы, линтер
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+.hypothesis/
 
-# Node.js
+# Jupyter
+.ipynb_checkpoints/
+
+# Node.js (на случай инструментального UI)
 node_modules/
 
-# Система и редакторы
+# Локальные рантайм-артефакты.
+# Важно: синтетические корпуса в data/ коммитятся (см. AGENTS.md), поэтому
+# глобальных масок вида *.csv / *.sqlite3 не делаем — они молча прячут нужные
+# файлы; прячем только конкретные рантайм-пути
+checkpoints.db*
+*.sqlite3-journal
+*.sqlite3-wal
+qdrant_storage/
+/artifacts/
+/app-cache/
+docker-compose.override.yml
+
+# Система, редакторы, рабочие каталоги ИИ-агентов
 .DS_Store
 .idea/
 .vscode/
+.zcode/
+.zcodeignore
+.continueignore
+.cursorignore
+.cursorindexingignore
