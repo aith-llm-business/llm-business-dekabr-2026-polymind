@@ -244,21 +244,35 @@ def search_kb_multi(
 ) -> list[RetrievedChunk]:
     """Multi-query поиск: несколько формулировок одного вопроса → одна выдача.
 
-    Каждый вариант ищет гибридно (_fetch_hybrid), дальше механика из
-    churn_copilot: результаты дедуплицируются по id фрагмента (остаётся
-    лучший score), фрагмент, найденный несколькими вариантами, получает буст
-    VOTE_BOOST за каждое дополнительное совпадение, выдача отсекается
-    адаптивным порогом от лучшего результата. Детерминирован при фиксированном
-    списке вариантов; сами варианты позже генерирует агент (LLM), ядро только
-    агрегирует.
+    Каждый вариант ищет гибридно, дальше механика из churn_copilot:
+    результаты дедуплицируются по id фрагмента (остаётся лучший score),
+    фрагмент, найденный несколькими вариантами, получает буст VOTE_BOOST за
+    каждое дополнительное совпадение, выдача отсекается адаптивным порогом от
+    лучшего результата. Детерминирован при фиксированном списке вариантов;
+    сами варианты позже генерирует агент (LLM), ядро только агрегирует.
     """
     if not query_variants:
         return []
     client = embedder or EmbedderClient()
 
     fetch_limit = min(DEFAULT_TOP_K * len(query_variants), 50)
-    chunk_lists = [_fetch_hybrid(variant, fetch_limit, client, collection) for variant in query_variants]
-    return aggregate_variants(chunk_lists, limit)
+    # Эмбеддинги всех вариантов — двумя батч-запросами (dense и sparse), как
+    # в churn_copilot: HTTP-вызов на каждый вариант растягивал прогон.
+    dense_vectors = client.get_embeddings(query_variants, "search_query")
+    sparse_vectors = client.get_sparse_embeddings(query_variants)
+
+    qdrant = get_client()
+    try:
+        channel_limit = max(fetch_limit, CHANNEL_LIMIT)
+        chunk_lists = []
+        for dense_vector, sparse_vector in zip(dense_vectors, sparse_vectors, strict=True):
+            dense_points = search_dense(dense_vector, channel_limit, collection=collection, client=qdrant)
+            sparse_points = search_sparse(sparse_vector, channel_limit, collection=collection, client=qdrant)
+            if dense_points or sparse_points:
+                chunk_lists.append(assemble_chunks(fuse_rrf(dense_points, sparse_points), fetch_limit))
+        return aggregate_variants(chunk_lists, limit)
+    finally:
+        qdrant.close()
 
 
 def aggregate_variants(chunk_lists: list[list[RetrievedChunk]], limit: int) -> list[RetrievedChunk]:
