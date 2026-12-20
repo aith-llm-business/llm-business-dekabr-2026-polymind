@@ -14,7 +14,7 @@ from pathlib import Path
 from qdrant_client.models import ScoredPoint
 
 from retrieval.embedder import EmbedderClient
-from retrieval.qdrant_store import COLLECTION_NAME, search_vectors
+from retrieval.qdrant_store import COLLECTION_NAME, fetch_dense_scores, get_client, search_hybrid
 from retrieval.schemas import DEFAULT_TOP_K, MAX_TOP_K, RetrievedChunk, SearchKBRequest
 
 # Заголовок раздела с якорем в конце строки: "## Срок возврата товара {#return-period}"
@@ -27,6 +27,10 @@ _ARTICLE_TITLE_RE = re.compile(r"^#\s+(.+?)\s*$")
 MIN_ABSOLUTE_SCORE = float(os.getenv("RETRIEVAL_MIN_SCORE", "0.4"))
 VOTE_BOOST = float(os.getenv("RETRIEVAL_VOTE_BOOST", "0.05"))
 THRESHOLD_RATIO = float(os.getenv("RETRIEVAL_THRESHOLD_RATIO", "0.8"))
+
+# Глубина выборки каждого канала гибридного поиска (dense и sparse) и размер
+# пула RRF-слияния: слияние ранжирует объединённую выдачу, из неё берётся топ-k.
+CHANNEL_LIMIT = int(os.getenv("RETRIEVAL_CHANNEL_LIMIT", "24"))
 
 
 @dataclass(frozen=True)
@@ -126,16 +130,59 @@ def search_kb(
 ) -> list[RetrievedChunk]:
     """Публичный вход компонента: запрос → топ-k фрагментов с оценками.
 
-    Детерминирован: точный поиск (exact=True, без приближённого HNSW) на
-    фиксированной коллекции даёт одинаковую выдачу для одинакового запроса.
+    Гибридный поиск: dense-канал (FRIDA) плюс sparse-канал (BM25), слияние
+    RRF на стороне Qdrant. Порядок выдачи — гибридный (по RRF), score —
+    dense-косинус, то есть семантическая уверенность на привычной шкале
+    (см. assemble_chunks). Детерминирован: точный поиск в обоих каналах и
+    тай-брейк по id дают одинаковую выдачу для одинакового запроса.
     Аргументы валидируются той же моделью, из которой собрана JSON-схема
     инструмента агента, — форма вызова совпадает с будущим tool calling.
     """
     request = SearchKBRequest(query=query, top_k=min(top_k, MAX_TOP_K))
     client = embedder or EmbedderClient()
-    vector = client.get_embeddings([request.query], "search_query")[0]
-    points = search_vectors(vector, limit=request.top_k, collection=collection)
-    return [_to_chunk(point) for point in points]
+    return _fetch_hybrid(request.query, request.top_k, client, collection)
+
+
+def _fetch_hybrid(query: str, limit: int, embedder: EmbedderClient, collection: str) -> list[RetrievedChunk]:
+    """Гибридная выборка по одному запросу.
+
+    Оба канала (dense и sparse) ищутся с запасом channel_limit, Qdrant сливает
+    их через RRF, для кандидатов слияния досчитывается dense-косинус, итог
+    режется до limit. channel_limit не меньше CHANNEL_LIMIT, чтобы слияние
+    работало по репрезентативному пулу даже при маленьком limit."""
+    dense_vector = embedder.get_embeddings([query], "search_query")[0]
+    sparse_vector = embedder.get_sparse_embeddings([query])[0]
+    qdrant = get_client()
+    try:
+        channel_limit = max(limit, CHANNEL_LIMIT)
+        fused = search_hybrid(
+            dense_vector, sparse_vector, channel_limit=channel_limit, collection=collection, client=qdrant
+        )
+        if not fused:
+            return []
+        dense_scores = fetch_dense_scores(
+            [str(point.id) for point in fused], dense_vector, collection=collection, client=qdrant
+        )
+        return assemble_chunks(fused, dense_scores, limit)
+    finally:
+        qdrant.close()
+
+
+def assemble_chunks(fused: list[ScoredPoint], dense_scores: dict[str, float], limit: int) -> list[RetrievedChunk]:
+    """Собирает RetrievedChunk из пула RRF-слияния (чистая функция — под тесты).
+
+    Порядок — по RRF-score, при равенстве — по chunk_id (детерминизм).
+    score фрагмента — честный dense-косинус из dense_scores: он означает
+    «насколько запрос семантически близок к фрагменту», поэтому может не быть
+    монотонным вместе с гибридным порядком (лексическое совпадение поднимает
+    фрагмент выше его семантической уверенности). Кандидат без dense-вектора
+    получает 0.0 — порог отсечения такой фрагмент отфильтрует."""
+    ordered = sorted(fused, key=lambda point: (-point.score, (point.payload or {}).get("chunk_id", str(point.id))))
+    chunks = []
+    for point in ordered[:limit]:
+        chunk = _to_chunk(point)
+        chunks.append(chunk.model_copy(update={"score": round(dense_scores.get(chunk.chunk_id, 0.0), 6)}))
+    return chunks
 
 
 def search_kb_multi(
@@ -147,33 +194,36 @@ def search_kb_multi(
 ) -> list[RetrievedChunk]:
     """Multi-query поиск: несколько формулировок одного вопроса → одна выдача.
 
-    Механика из churn_copilot: каждый вариант ищет независимо, результаты
-    дедуплицируются по id фрагмента (остаётся лучший score), фрагмент,
-    найденный несколькими вариантами, получает буст VOTE_BOOST за каждое
-    дополнительное совпадение, выдача отсекается адаптивным порогом от
-    лучшего результата. Детерминирован при фиксированном списке вариантов;
-    сами варианты позже генерирует агент (LLM), ядро только агрегирует.
+    Каждый вариант ищет гибридно (_fetch_hybrid), дальше механика из
+    churn_copilot: результаты дедуплицируются по id фрагмента (остаётся
+    лучший score), фрагмент, найденный несколькими вариантами, получает буст
+    VOTE_BOOST за каждое дополнительное совпадение, выдача отсекается
+    адаптивным порогом от лучшего результата. Детерминирован при фиксированном
+    списке вариантов; сами варианты позже генерирует агент (LLM), ядро только
+    агрегирует.
     """
     if not query_variants:
         return []
     client = embedder or EmbedderClient()
-    vectors = client.get_embeddings(query_variants, "search_query")
 
     fetch_limit = min(DEFAULT_TOP_K * len(query_variants), 50)
-    points_per_variant = [search_vectors(v, limit=fetch_limit, collection=collection) for v in vectors]
+    chunk_lists = [_fetch_hybrid(variant, fetch_limit, client, collection) for variant in query_variants]
+    return aggregate_variants(chunk_lists, limit)
 
+
+def aggregate_variants(chunk_lists: list[list[RetrievedChunk]], limit: int) -> list[RetrievedChunk]:
+    """Агрегация multi-query без обращений к сервисам (чистая функция — под тесты)."""
     # Дедупликация по id: у фрагмента остаётся максимальный score и число совпадений.
     aggregated: dict[str, dict] = {}
-    for points in points_per_variant:
-        for point in points:
-            chunk_id = (point.payload or {}).get("chunk_id", str(point.id))
-            entry = aggregated.get(chunk_id)
+    for chunks in chunk_lists:
+        for chunk in chunks:
+            entry = aggregated.get(chunk.chunk_id)
             if entry is None:
-                aggregated[chunk_id] = {"point": point, "max_score": point.score, "hits": 1}
+                aggregated[chunk.chunk_id] = {"chunk": chunk, "max_score": chunk.score, "hits": 1}
             else:
-                if point.score > entry["max_score"]:
-                    entry["max_score"] = point.score
-                    entry["point"] = point
+                if chunk.score > entry["max_score"]:
+                    entry["max_score"] = chunk.score
+                    entry["chunk"] = chunk
                 entry["hits"] += 1
 
     if not aggregated:
@@ -189,11 +239,12 @@ def search_kb_multi(
         for entry in aggregated.values()
         if entry["max_score"] >= threshold
     ]
-    candidates.sort(key=lambda item: item["boosted"], reverse=True)
+    # Тай-брейк по id: равные бустенные скоры не зависят от порядка словаря.
+    candidates.sort(key=lambda item: (-item["boosted"], item["entry"]["chunk"].chunk_id))
 
     results = []
     for item in candidates[:limit]:
-        chunk = _to_chunk(item["entry"]["point"])
+        chunk = item["entry"]["chunk"]
         # В score отдаём бустенный итог: порядок выдачи совпадает с сортировкой.
         results.append(chunk.model_copy(update={"score": round(item["boosted"], 6)}))
     return results

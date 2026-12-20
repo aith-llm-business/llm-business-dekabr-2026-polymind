@@ -29,7 +29,7 @@ up:
 
 .PHONY: index
 index:
-	$(COMPOSE) --profile indexing run --rm indexer
+	$(COMPOSE) --profile indexing run --rm --build indexer
 
 .PHONY: search
 ifdef QUERY

@@ -18,11 +18,14 @@ dependencies = [
 
 [project.optional-dependencies]
 # Зависимости сервиса эмбеддингов (services/embedder); torch подтягивается
-# сам как зависимость sentence-transformers.
+# сам как зависимость sentence-transformers. fastembed — sparse-канал
+# гибридного поиска: BM25 (модель Qdrant/bm25, русский стеммер и стоп-слова),
+# IDF досчитывает Qdrant (Modifier.IDF в конфиге коллекции).
 embedder = [
     "fastapi>=0.115",
     "uvicorn>=0.30",
     "sentence-transformers>=3.0",
+    "fastembed>=0.7",
 ]
 dev = [
     "pytest>=8",

@@ -1,19 +1,39 @@
 """Обёртка над Qdrant для коллекции kb_docs.
 
-Коллекция с одним безымянным dense-вектором и расстоянием Cosine.
+Гибридный поиск: у каждой точки два именованных вектора — dense (эмбеддинг
+FRIDA, Cosine) и sparse (BM25 через fastembed в embedder-сервисе). Веса IDF
+для sparse-канала досчитывает Qdrant по коллекции (Modifier.IDF). Слияние
+ранжированных списков — RRF (reciprocal rank fusion) на стороне Qdrant.
 Имя коллекции kb_docs зафиксировано в архитектуре (инструмент
 ProductExpertAgent ищет именно в ней).
 """
 
+import math
 import os
 import uuid
 
 from qdrant_client import QdrantClient
-from qdrant_client.models import Distance, PointStruct, ScoredPoint, SearchParams, VectorParams
+from qdrant_client.models import (
+    Distance,
+    Fusion,
+    FusionQuery,
+    Modifier,
+    PointStruct,
+    Prefetch,
+    ScoredPoint,
+    SearchParams,
+    SparseIndexParams,
+    SparseVector,
+    SparseVectorParams,
+    VectorParams,
+)
 
 DEFAULT_QDRANT_URL = "http://localhost:6333"
 COLLECTION_NAME = os.getenv("QDRANT_COLLECTION", "kb_docs")
 DEFAULT_URL = os.getenv("QDRANT_URL", DEFAULT_QDRANT_URL)
+
+DENSE_VECTOR_NAME = "dense"
+SPARSE_VECTOR_NAME = "sparse"
 
 
 def get_client(url: str | None = None) -> QdrantClient:
@@ -26,21 +46,30 @@ def reset_collection(client: QdrantClient, dim: int, collection: str = COLLECTIO
     """Пересоздаёт коллекцию с нуля: переиндексация всегда полная, чтобы в базе
     не оставались фрагменты, удалённые или переименованные в исходных статьях.
     Размерность передаёт indexer — берёт её из /health embedder'а, а не из
-    константы (она не задокументирована в карточке FRIDA)."""
+    константы (она не задокументирована в карточке FRIDA). Modifier.IDF
+    включает досчёт IDF-весов sparse-канала на стороне Qdrant (требование
+    модели Qdrant/bm25 из fastembed)."""
     if client.collection_exists(collection):
         client.delete_collection(collection)
     client.create_collection(
         collection_name=collection,
-        vectors_config=VectorParams(size=dim, distance=Distance.COSINE),
+        vectors_config={DENSE_VECTOR_NAME: VectorParams(size=dim, distance=Distance.COSINE)},
+        sparse_vectors_config={
+            SPARSE_VECTOR_NAME: SparseVectorParams(
+                index=SparseIndexParams(on_disk=False),
+                modifier=Modifier.IDF,
+            )
+        },
     )
 
 
-def make_point(chunk_id: str, vector: list[float], payload: dict) -> PointStruct:
+def make_point(chunk_id: str, vectors: dict, payload: dict) -> PointStruct:
     """Детерминированный id точки из стабильного id фрагмента: повторная
-    индексация того же корпуса даёт те же id."""
+    индексация того же корпуса даёт те же id. vectors: {"dense": [...],
+    "sparse": SparseVector}."""
     return PointStruct(
         id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"kb_docs:{chunk_id}")),
-        vector=vector,
+        vector={DENSE_VECTOR_NAME: vectors["dense"], SPARSE_VECTOR_NAME: vectors["sparse"]},
         payload=payload,
     )
 
@@ -57,25 +86,91 @@ def upsert_points(
     return uploaded
 
 
-def search_vectors(
-    vector: list[float],
-    limit: int,
+def search_hybrid(
+    dense_vector: list[float],
+    sparse_vector: SparseVector,
+    channel_limit: int,
     collection: str = COLLECTION_NAME,
     client: QdrantClient | None = None,
     url: str | None = None,
 ) -> list[ScoredPoint]:
-    """Точный поиск (exact=True): без приближённого HNSW выдача воспроизводима
-    на прогон eval — на коллекции в 50 фрагментов цена вопроса небольшая."""
+    """Гибридный поиск: оба канала ищут точно (exact=True, без приближённого
+    HNSW — детерминизм для eval), слияние — RRF на стороне Qdrant. score в
+    ответе — ранговый балл RRF, он безразмерный: уверенность в релевантности
+    считается отдельно по dense-векторам (fetch_dense_scores). Пустой sparse
+    (запрос из одних стоп-слов) — валидный случай: ищем только по dense."""
     own_client = client or get_client(url)
     try:
+        prefetches = [
+            Prefetch(
+                query=dense_vector,
+                using=DENSE_VECTOR_NAME,
+                limit=channel_limit,
+                params=SearchParams(exact=True),
+            )
+        ]
+        if sparse_vector.indices:
+            prefetches.append(
+                Prefetch(
+                    query=sparse_vector,
+                    using=SPARSE_VECTOR_NAME,
+                    limit=channel_limit,
+                    params=SearchParams(exact=True),
+                )
+            )
         result = own_client.query_points(
             collection_name=collection,
-            query=vector,
-            limit=limit,
+            prefetch=prefetches,
+            query=FusionQuery(fusion=Fusion.RRF),
+            limit=channel_limit,
             with_payload=True,
-            search_params=SearchParams(exact=True),
         )
         return result.points
     finally:
         if own_client is not client:
             own_client.close()
+
+
+def fetch_dense_scores(
+    ids: list[str],
+    dense_vector: list[float],
+    collection: str = COLLECTION_NAME,
+    client: QdrantClient | None = None,
+    url: str | None = None,
+) -> dict[str, float]:
+    """Честный dense-косинус для кандидатов RRF-слияния.
+
+    RRF-score — ранговый балл без физического смысла, а порог отсечения
+    «нет в базе» (RETRIEVAL_MIN_SCORE) и бусты multi-query живут на шкале
+    косинуса. Поэтому для каждого кандидата достаём сохранённый dense-вектор
+    и считаем косинус с вектором запроса; кандидат без вектора получает 0.0."""
+    if not ids:
+        return {}
+    own_client = client or get_client(url)
+    try:
+        records = own_client.retrieve(collection_name=collection, ids=ids, with_payload=True, with_vectors=True)
+    finally:
+        if own_client is not client:
+            own_client.close()
+    # Ключ результата — chunk_id из payload: assemble_chunks читает скоры по нему.
+    scores: dict[str, float] = {}
+    for record in records:
+        vector = (record.vector or {}).get(DENSE_VECTOR_NAME)
+        chunk_id = (record.payload or {}).get("chunk_id", str(record.id))
+        scores[chunk_id] = cosine_similarity(dense_vector, vector) if vector else 0.0
+    return scores
+
+
+def cosine_similarity(a: list[float], b: list[float]) -> float:
+    """Косинус без numpy: ~1500 размерностей на десятки кандидатов за прогон —
+    цена копеечная, а тяжёлых зависимостей в ядре прибавлять не хочется."""
+    dot = 0.0
+    norm_a = 0.0
+    norm_b = 0.0
+    for x, y in zip(a, b, strict=True):
+        dot += x * y
+        norm_a += x * x
+        norm_b += y * y
+    if norm_a == 0.0 or norm_b == 0.0:
+        return 0.0
+    return dot / math.sqrt(norm_a * norm_b)

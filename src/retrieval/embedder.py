@@ -9,6 +9,7 @@ import os
 from typing import Literal
 
 import httpx
+from qdrant_client.models import SparseVector
 
 EmbedTask = Literal["search_query", "search_document", "paraphrase"]
 
@@ -40,6 +41,27 @@ class EmbedderClient:
             raise EmbedderError(f"Embedder недоступен по адресу {self.base_url}: {exc}") from exc
         except KeyError as exc:
             raise EmbedderError("В ответе embedder нет поля embeddings") from exc
+
+    def get_sparse_embeddings(self, texts: list[str]) -> list[SparseVector]:
+        """Sparse-векторы BM25 для гибридного поиска.
+
+        Токенизация, русский стеммер и стоп-слова — внутри embedder-сервиса
+        (модель Qdrant/bm25 из fastembed); клиент получает готовые пары
+        «индекс токена — вес». Запрос из одних стоп-слов даёт пустой вектор —
+        это валидный результат, поиск пойдёт только по dense-каналу.
+        """
+        if not texts:
+            raise EmbedderError("Список текстов для эмбеддинга пуст")
+        try:
+            response = self._client.post(f"{self.base_url}/sparse_embeddings", json={"texts": texts})
+            response.raise_for_status()
+            return [SparseVector(indices=item["indices"], values=item["values"]) for item in response.json()["sparse"]]
+        except httpx.HTTPStatusError as exc:
+            raise EmbedderError(f"Embedder вернул {exc.response.status_code}: {exc.response.text}") from exc
+        except httpx.HTTPError as exc:
+            raise EmbedderError(f"Embedder недоступен по адресу {self.base_url}: {exc}") from exc
+        except KeyError as exc:
+            raise EmbedderError("В ответе embedder нет поля sparse") from exc
 
     def health(self) -> dict:
         """Состояние сервиса; после загрузки модели содержит модель, device и dim."""

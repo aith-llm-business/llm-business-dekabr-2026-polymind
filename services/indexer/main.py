@@ -1,8 +1,9 @@
 """Разовая индексация базы знаний «Витрина» в Qdrant (коллекция kb_docs).
 
-Прогон: ждёт embedder и qdrant, нарезает data/kb на фрагменты, эмбеддит
-(task=search_document, префикс внутри embedder'а), пересоздаёт коллекцию
-полным реиндексом и заливает точки с детерминированными id.
+Прогон: ждёт embedder и qdrant, нарезает data/kb на фрагменты, считает для
+каждого два вектора — dense (task=search_document, префикс внутри embedder'а)
+и sparse (BM25 через /sparse_embeddings), пересоздаёт коллекцию полным
+реиндексом и заливает точки с детерминированными id.
 
 Запуск: docker compose --profile indexing run --rm indexer (или make index).
 """
@@ -42,7 +43,11 @@ def main() -> int:
     embedder = EmbedderClient()
     health = embedder.wait_ready(timeout=WAIT_TIMEOUT)
     dim = health["dim"]
-    print(f"[indexer] Embedder готов: {health['model']} на {health['device']}, размерность {dim}", flush=True)
+    print(
+        f"[indexer] Embedder готов: {health['model']} на {health['device']}, размерность {dim}, "
+        f"sparse: {health.get('sparse_model', 'нет')}",
+        flush=True,
+    )
 
     qdrant = wait_for_qdrant()
 
@@ -55,11 +60,12 @@ def main() -> int:
     uploaded = 0
     for i in range(0, len(chunks), EMBED_BATCH_SIZE):
         batch = chunks[i : i + EMBED_BATCH_SIZE]
-        vectors = embedder.get_embeddings([chunk.index_text for chunk in batch], "search_document")
+        dense_vectors = embedder.get_embeddings([chunk.index_text for chunk in batch], "search_document")
+        sparse_vectors = embedder.get_sparse_embeddings([chunk.index_text for chunk in batch])
         points = [
             make_point(
                 chunk.chunk_id,
-                vector,
+                {"dense": dense_vector, "sparse": sparse_vector},
                 {
                     "chunk_id": chunk.chunk_id,
                     "text": chunk.text,
@@ -68,7 +74,7 @@ def main() -> int:
                     "source_file": chunk.source_file,
                 },
             )
-            for chunk, vector in zip(batch, vectors, strict=True)
+            for chunk, dense_vector, sparse_vector in zip(batch, dense_vectors, sparse_vectors, strict=True)
         ]
         uploaded += upsert_points(qdrant, points, collection=COLLECTION_NAME)
         print(f"[indexer] Загружено {uploaded}/{len(chunks)}", flush=True)
