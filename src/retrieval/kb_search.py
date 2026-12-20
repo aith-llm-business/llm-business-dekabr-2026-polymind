@@ -8,10 +8,11 @@
 
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 
-from qdrant_client.models import ScoredPoint
+from qdrant_client.models import ScoredPoint, SparseVector
 
 from retrieval.embedder import EmbedderClient
 from retrieval.qdrant_store import COLLECTION_NAME, get_client, search_dense, search_sparse
@@ -161,9 +162,22 @@ def _fetch_hybrid(query: str, limit: int, embedder: EmbedderClient, collection: 
     запрос за векторами кандидатов не нужен."""
     dense_vector = embedder.get_embeddings([query], "search_query")[0]
     sparse_vector = embedder.get_sparse_embeddings([query])[0]
+    channel_limit = max(limit, CHANNEL_LIMIT)
+    return _qdrant_hybrid(dense_vector, sparse_vector, channel_limit, limit, collection)
+
+
+def _qdrant_hybrid(
+    dense_vector: list[float],
+    sparse_vector: SparseVector,
+    channel_limit: int,
+    limit: int,
+    collection: str,
+) -> list[RetrievedChunk]:
+    """Гибридный поиск в Qdrant по готовым векторам запроса (qdrant-часть
+    выборки, без обращений к embedder). Своё соединение на вызов: вызывается
+    и напрямую, и из пула потоков — без разделяемого состояния."""
     qdrant = get_client()
     try:
-        channel_limit = max(limit, CHANNEL_LIMIT)
         dense_points = search_dense(dense_vector, channel_limit, collection=collection, client=qdrant)
         sparse_points = search_sparse(sparse_vector, channel_limit, collection=collection, client=qdrant)
         if not dense_points and not sparse_points:
@@ -261,18 +275,20 @@ def search_kb_multi(
     dense_vectors = client.get_embeddings(query_variants, "search_query")
     sparse_vectors = client.get_sparse_embeddings(query_variants)
 
-    qdrant = get_client()
-    try:
-        channel_limit = max(fetch_limit, CHANNEL_LIMIT)
-        chunk_lists = []
-        for dense_vector, sparse_vector in zip(dense_vectors, sparse_vectors, strict=True):
-            dense_points = search_dense(dense_vector, channel_limit, collection=collection, client=qdrant)
-            sparse_points = search_sparse(sparse_vector, channel_limit, collection=collection, client=qdrant)
-            if dense_points or sparse_points:
-                chunk_lists.append(assemble_chunks(fuse_rrf(dense_points, sparse_points), fetch_limit))
-        return aggregate_variants(chunk_lists, limit)
-    finally:
-        qdrant.close()
+    channel_limit = max(fetch_limit, CHANNEL_LIMIT)
+    # Варианты ищутся параллельно (аналог asyncio.gather из churn_copilot:
+    # там сервис асинхронный, здесь ядро синхронное — перекрываем ожидание
+    # ответов qdrant пулом потоков). Каждый поток ходит своим соединением,
+    # map сохраняет порядок вариантов — детерминизм не страдает; сбой любого
+    # варианта пробрасывается (fail-fast, как и в последовательном варианте).
+    with ThreadPoolExecutor(max_workers=min(len(query_variants), 8)) as executor:
+        chunk_lists = list(
+            executor.map(
+                lambda vectors: _qdrant_hybrid(vectors[0], vectors[1], channel_limit, fetch_limit, collection),
+                zip(dense_vectors, sparse_vectors, strict=True),
+            )
+        )
+    return aggregate_variants(chunk_lists, limit)
 
 
 def aggregate_variants(chunk_lists: list[list[RetrievedChunk]], limit: int) -> list[RetrievedChunk]:
