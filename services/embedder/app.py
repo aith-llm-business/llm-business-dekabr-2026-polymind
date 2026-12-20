@@ -1,0 +1,89 @@
+"""Сервис эмбеддингов: единственное место, где живёт FRIDA.
+
+API совместим с churn_copilot: POST /embeddings {texts, task} -> {embeddings}.
+Префиксы задач (search_query / search_document) навешиваются здесь —
+клиенты ядра об этой детали модели не знают. /health после загрузки модели
+отдаёт и размерность вектора: indexer берёт её оттуда при создании коллекции.
+"""
+
+import os
+import warnings
+from contextlib import asynccontextmanager
+from typing import Literal
+
+import uvicorn
+from fastapi import FastAPI, HTTPException
+from pydantic import BaseModel, Field
+from sentence_transformers import SentenceTransformer
+
+warnings.filterwarnings("ignore", category=FutureWarning)
+
+DEVICE = os.getenv("EMBEDDING_DEVICE", "cpu")
+MODEL_NAME = os.getenv("EMBEDDING_MODEL", "ai-forever/FRIDA")
+EMBEDDER_PORT = int(os.getenv("EMBEDDER_PORT", "8100"))
+MAX_BATCH_SIZE = int(os.getenv("EMBEDDING_MAX_BATCH", "64"))
+
+# Префиксы задач FRIDA: обучение модели подразумевает разные префиксы для
+# документов при индексации и для запросов при поиске; без них качество
+# поиска заметно падает (см. карточку модели).
+TASK_PREFIXES: dict[str, str] = {
+    "search_query": "search_query: ",
+    "search_document": "search_document: ",
+    "paraphrase": "paraphrase: ",
+}
+
+model: SentenceTransformer | None = None
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    global model
+    print(f"[embedder] Загружаю {MODEL_NAME} на {DEVICE} (первый старт качает ~3.3 ГБ весов)...")
+    model = SentenceTransformer(MODEL_NAME, device=DEVICE)
+    dim = model.get_sentence_embedding_dimension()
+    print(f"[embedder] Модель загружена, размерность вектора: {dim}")
+    yield
+    print("[embedder] Останавливаюсь.")
+
+
+app = FastAPI(title="Embedder", description="Сервис эмбеддингов FRIDA для поиска по базе знаний", lifespan=lifespan)
+
+
+class EmbeddingRequest(BaseModel):
+    texts: list[str] = Field(..., min_length=1, description="Тексты для эмбеддинга (без префиксов задач)")
+    task: Literal["search_document", "search_query", "paraphrase"]
+
+
+class EmbeddingResponse(BaseModel):
+    embeddings: list[list[float]]
+
+
+@app.get("/health")
+def health() -> dict:
+    if model is None:
+        return {"status": "loading", "model": MODEL_NAME, "device": DEVICE}
+    return {
+        "status": "ok",
+        "model": MODEL_NAME,
+        "device": DEVICE,
+        "dim": model.get_sentence_embedding_dimension(),
+    }
+
+
+@app.post("/embeddings", response_model=EmbeddingResponse)
+def embeddings(request: EmbeddingRequest) -> EmbeddingResponse:
+    if model is None:
+        raise HTTPException(status_code=503, detail="Модель ещё загружается")
+    if len(request.texts) > MAX_BATCH_SIZE:
+        raise HTTPException(status_code=422, detail=f"Не больше {MAX_BATCH_SIZE} текстов за запрос")
+    if any(not text.strip() for text in request.texts):
+        raise HTTPException(status_code=422, detail="Пустые тексты в запросе")
+
+    prefix = TASK_PREFIXES[request.task]
+    prefixed = [f"{prefix}{text}" for text in request.texts]
+    vectors = model.encode(prefixed, convert_to_tensor=False)
+    return EmbeddingResponse(embeddings=[vector.tolist() for vector in vectors])
+
+
+if __name__ == "__main__":
+    uvicorn.run(app, host="0.0.0.0", port=EMBEDDER_PORT)
