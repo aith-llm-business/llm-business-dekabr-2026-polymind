@@ -50,14 +50,18 @@ from retrieval.kb_search import (
     search_kb,
 )
 from retrieval.qdrant_store import COLLECTION_NAME, get_client, search_dense, search_sparse
-from retrieval.schemas import MAX_TOP_K
+from retrieval.schemas import DEFAULT_TOP_K, MAX_TOP_K
 
 EVAL_DIR = Path(__file__).resolve().parent
-DEFAULT_TESTSET = EVAL_DIR / "testset.jsonl"
+# Clean questions are the reference; the same ids rewritten in chat style are compared against them.
+DEFAULT_TESTSETS = [EVAL_DIR / "testset_clean.jsonl", EVAL_DIR / "testset_dirty_rewritten.jsonl"]
 DEFAULT_OUT_DIR = EVAL_DIR / "results"
 
-# The agent receives the top-3 fragments: refusal and recall are measured at this depth.
-K = 3
+# The agent receives search_kb's default top_k fragments: the headline metric, recall and
+# refusal are measured at this depth. The testset's pass_rule is reported as a separate metric.
+K = DEFAULT_TOP_K
+HEADLINE = f"pass@{K}"
+RECALL = f"recall@{K}"
 # Rankings are fetched deeper than K to see how far the misses fall.
 FETCH_DEPTH = MAX_TOP_K
 EMBED_BATCH = 64
@@ -235,8 +239,8 @@ def evaluate_case(case: Case, ranking: Ranking, mode: str, threshold: float | No
         quantifier, depth = case.rule
         within = [rank is not None and rank <= depth for rank in gold_ranks.values()]
         row["pass"] = all(within) if quantifier == "all" else any(within)
-        row["pass@5"] = all(rank is not None and rank <= 5 for rank in gold_ranks.values())
-        row["recall@3"] = sum(rank is not None and rank <= K for rank in gold_ranks.values()) / len(gold_ranks)
+        row[HEADLINE] = all(rank is not None and rank <= K for rank in gold_ranks.values())
+        row[RECALL] = sum(rank is not None and rank <= K for rank in gold_ranks.values()) / len(gold_ranks)
         relevant = set(case.expected_ids) | set(case.acceptable_ids)
         first_relevant = next((i + 1 for i, chunk_id in enumerate(ids) if chunk_id in relevant), None)
         row["hit@1"] = first_relevant == 1
@@ -250,7 +254,7 @@ def evaluate_case(case: Case, ranking: Ranking, mode: str, threshold: float | No
         # Alternative refusal signal: a flat top of the ranking suggests no chunk really matches.
         row["top_gap"] = round(top_score - (top_scores[1] if len(top_scores) > 1 else 0.0), 6)
         row["refused"] = refused
-        row["passed"] = refused if not case.answerable else (not refused and row["pass"])
+        row["passed"] = refused if not case.answerable else (not refused and row[HEADLINE])
     return row
 
 
@@ -300,15 +304,15 @@ def randomization_test(diffs: list[float]) -> float:
 
 def compare_paired(base: dict[str, dict], other: dict[str, dict]) -> dict | None:
     """Paired comparison on answerable questions present in both {id: row} maps."""
-    shared = sorted(case_id for case_id in base.keys() & other.keys() if "pass" in base[case_id])
+    shared = sorted(case_id for case_id in base.keys() & other.keys() if HEADLINE in base[case_id])
     if not shared:
         return None
-    wins = sum(base[i]["pass"] and not other[i]["pass"] for i in shared)
-    losses = sum(other[i]["pass"] and not base[i]["pass"] for i in shared)
+    wins = sum(base[i][HEADLINE] and not other[i][HEADLINE] for i in shared)
+    losses = sum(other[i][HEADLINE] and not base[i][HEADLINE] for i in shared)
     rr_diffs = [base[i]["rr"] - other[i]["rr"] for i in shared]
     return {
         "n": len(shared),
-        "pass": {"base_only": wins, "other_only": losses, "p_sign_test": sign_test(wins, losses)},
+        HEADLINE: {"base_only": wins, "other_only": losses, "p_sign_test": sign_test(wins, losses)},
         "mrr": {"mean_diff": round(statistics.mean(rr_diffs), 3), "p_randomization": randomization_test(rr_diffs)},
     }
 
@@ -321,7 +325,7 @@ def refusal_stats(cases: list[Case], rows: list[dict], threshold: float) -> dict
         "false_refusal": proportion([r for case, r in zip(cases, refused, strict=True) if case.answerable]),
         "end_to_end_pass": proportion(
             [
-                r if not case.answerable else (not r and row["pass"])
+                r if not case.answerable else (not r and row[HEADLINE])
                 for case, row, r in zip(cases, rows, refused, strict=True)
             ]
         ),
@@ -333,17 +337,17 @@ def summarize(cases: list[Case], rows: list[dict], threshold: float | None) -> d
     summary: dict = {}
     if answerable:
         summary |= {
+            HEADLINE: proportion([row[HEADLINE] for row in answerable]),
             "pass": proportion([row["pass"] for row in answerable]),
             "hit@1": proportion([row["hit@1"] for row in answerable]),
-            "pass@5": proportion([row["pass@5"] for row in answerable]),
-            "mean_recall@3": round(statistics.mean(row["recall@3"] for row in answerable), 3),
+            f"mean_{RECALL}": round(statistics.mean(row[RECALL] for row in answerable), 3),
             "mrr@10": round(statistics.mean(row["rr"] for row in answerable), 3),
         }
         by_category: dict[str, list[dict]] = defaultdict(list)
         for row in answerable:
             by_category[row["category"]].append(row)
-        summary["pass_by_category"] = {
-            category: proportion([row["pass"] for row in group]) for category, group in sorted(by_category.items())
+        summary[f"{HEADLINE}_by_category"] = {
+            category: proportion([row[HEADLINE] for row in group]) for category, group in sorted(by_category.items())
         }
     if threshold is None:
         return summary
@@ -374,6 +378,7 @@ def summarize(cases: list[Case], rows: list[dict], threshold: float | None) -> d
 def headline_metrics(mode_summary: dict) -> dict[str, float]:
     """Metrics checked for regression; missing ones (e.g. no unanswerable questions) are skipped."""
     metrics = {
+        HEADLINE: mode_summary.get(HEADLINE, {}).get("value"),
         "pass": mode_summary.get("pass", {}).get("value"),
         "hit@1": mode_summary.get("hit@1", {}).get("value"),
         "mrr@10": mode_summary.get("mrr@10"),
@@ -389,6 +394,9 @@ def compare_to_baseline(baseline: dict, meta: dict, summaries: dict[str, dict]) 
     for key in ("testset_sha256", "kb_sha256"):
         if base_meta.get(key) != meta[key]:
             return {"status": f"skipped: {key} changed since the baseline run", "rows": []}
+    # K defines the headline metric, refusal depth and end-to-end pass: different K, different metrics.
+    if base_meta.get("params", {}).get("K") != meta["params"]["K"]:
+        return {"status": "skipped: K changed since the baseline run", "rows": []}
     rows = []
     for mode, mode_summary in summaries.items():
         previous = headline_metrics(baseline.get("summary", {}).get(mode, {}))
@@ -422,33 +430,34 @@ def render_report(meta: dict, summaries: dict, comparisons: dict, baseline: dict
         f"({meta['n_answerable']} answerable), KB {meta['kb_chunks']} chunks, "
         f"threshold {meta['params']['threshold']}, K={K}.",
     ]
-    ranked = {mode: s for mode, s in summaries.items() if "pass" in s}
+    ranked = {mode: s for mode, s in summaries.items() if HEADLINE in s}
     if ranked:
         lines += [
             "",
-            "## Ranking (answerable questions)",
+            f"## Ranking (answerable questions; {HEADLINE} = all expected chunks within the agent's top-{K})",
             "",
-            "| mode | pass (rule) | hit@1 | pass@5 | recall@3 | MRR@10 |",
+            f"| mode | {HEADLINE} | pass (testset rule) | hit@1 | {RECALL} | MRR@10 |",
         ]
         lines += ["|---|---|---|---|---|---|"]
         for mode, s in ranked.items():
             lines.append(
-                f"| {mode} | {fmt(s['pass'])} | {s['hit@1']['value']:.3f} | {s['pass@5']['value']:.3f} "
-                f"| {s['mean_recall@3']:.3f} | {s['mrr@10']:.3f} |"
+                f"| {mode} | {fmt(s[HEADLINE])} | {s['pass']['value']:.3f} | {s['hit@1']['value']:.3f} "
+                f"| {s[f'mean_{RECALL}']:.3f} | {s['mrr@10']:.3f} |"
             )
     if comparisons:
         lines += ["", "## Paired comparison with the component (same questions)", ""]
-        lines += ["| pair | n | pass: only base / only other | sign test p | MRR diff | randomization p |"]
+        lines += [f"| pair | n | {HEADLINE}: only base / only other | sign test p | MRR diff | randomization p |"]
         lines += ["|---|---|---|---|---|---|"]
         for name, c in comparisons.items():
             lines.append(
-                f"| {name} | {c['n']} | {c['pass']['base_only']} / {c['pass']['other_only']} "
-                f"| {c['pass']['p_sign_test']} | {c['mrr']['mean_diff']:+.3f} | {c['mrr']['p_randomization']} |"
+                f"| {name} | {c['n']} | {c[HEADLINE]['base_only']} / {c[HEADLINE]['other_only']} "
+                f"| {c[HEADLINE]['p_sign_test']} | {c['mrr']['mean_diff']:+.3f} | {c['mrr']['p_randomization']} |"
             )
     first = next(iter(summaries.values()))
-    if "pass_by_category" in first:
-        lines += ["", f"## Pass by category ({next(iter(summaries))})", "", "| category | pass |", "|---|---|"]
-        lines += [f"| {category} | {fmt(p)} |" for category, p in first["pass_by_category"].items()]
+    if f"{HEADLINE}_by_category" in first:
+        lines += ["", f"## {HEADLINE} by category ({next(iter(summaries))})", "", f"| category | {HEADLINE} |"]
+        lines += ["|---|---|"]
+        lines += [f"| {category} | {fmt(p)} |" for category, p in first[f"{HEADLINE}_by_category"].items()]
 
     refusal_modes = {mode: s for mode, s in summaries.items() if "refusal" in s}
     if refusal_modes:
@@ -465,18 +474,21 @@ def render_report(meta: dict, summaries: dict, comparisons: dict, baseline: dict
         if main["refusal_by_category"]:
             lines += ["", f"Refused by category ({main_mode}):", "", "| category | refused |", "|---|---|"]
             lines += [f"| {category} | {p['k']}/{p['n']} |" for category, p in main["refusal_by_category"].items()]
+        # A mode that already cuts by its own threshold cannot show anything below it in the sweep.
         lines += [
             "",
-            f"Threshold sweep ({main_mode}):",
+            "Threshold sweep, cell = correct refusals · false refusals · end-to-end pass:",
             "",
-            "| threshold | correct refusal | false refusal | end-to-end |",
+            "| threshold | " + " | ".join(refusal_modes) + " |",
+            "|---|" + "---|" * len(refusal_modes),
         ]
-        lines += ["|---|---|---|---|"]
-        for t in main["threshold_sweep"]:
-            cr, fr, e2e = t["correct_refusal"], t["false_refusal"], t["end_to_end_pass"]
-            lines.append(
-                f"| {t['threshold']:.2f} | {cr['k']}/{cr['n']} | {fr['k']}/{fr['n']} | {e2e['k']}/{e2e['n']} |"
-            )
+        for i, t in enumerate(main["threshold_sweep"]):
+            cells = []
+            for s in refusal_modes.values():
+                point = s["threshold_sweep"][i]
+                cr, fr, e2e = point["correct_refusal"], point["false_refusal"], point["end_to_end_pass"]
+                cells.append(f"{cr['k']}/{cr['n']} · {fr['k']}/{fr['n']} · {e2e['k']}/{e2e['n']}")
+            lines.append(f"| {t['threshold']:.2f} | " + " | ".join(cells) + " |")
 
     if baseline is not None:
         lines += ["", f"## Against the previous run ({baseline['status']})", ""]
@@ -488,7 +500,7 @@ def render_report(meta: dict, summaries: dict, comparisons: dict, baseline: dict
                 for r in baseline["rows"]
             ]
 
-    failures = [row for row in rows if not row.get("passed", row.get("pass", True))]
+    failures = [row for row in rows if not row.get("passed", row.get(HEADLINE, True))]
     lines += ["", f"## Failures ({rows[0]['mode'] if rows else '-'}): {len(failures)}", ""]
     for row in failures:
         top = ", ".join(f"{r['chunk_id']}:{r['score']:.3f}" for r in row["retrieved"][:K]) or "empty"
@@ -501,13 +513,15 @@ def render_report(meta: dict, summaries: dict, comparisons: dict, baseline: dict
 
 def render_cross_report(reference: str, cross: dict[str, dict[str, dict]]) -> str:
     lines = [f"# Paired comparison of testsets against {reference} (shared ids)", ""]
-    lines += ["| testset | mode | n | pass: only reference / only other | sign test p | MRR diff | randomization p |"]
+    lines += [
+        f"| testset | mode | n | {HEADLINE}: only reference / only other | sign test p | MRR diff | randomization p |"
+    ]
     lines += ["|---|---|---|---|---|---|---|"]
     for name, by_mode in cross.items():
         for mode, c in by_mode.items():
             lines.append(
-                f"| {name} | {mode} | {c['n']} | {c['pass']['base_only']} / {c['pass']['other_only']} "
-                f"| {c['pass']['p_sign_test']} | {c['mrr']['mean_diff']:+.3f} | {c['mrr']['p_randomization']} |"
+                f"| {name} | {mode} | {c['n']} | {c[HEADLINE]['base_only']} / {c[HEADLINE]['other_only']} "
+                f"| {c[HEADLINE]['p_sign_test']} | {c['mrr']['mean_diff']:+.3f} | {c['mrr']['p_randomization']} |"
             )
     return "\n".join(lines) + "\n"
 
@@ -533,7 +547,7 @@ def main() -> int:
         type=Path,
         action="append",
         help=f"testset file, repeatable; the first one is the reference for paired comparisons "
-        f"(default: {DEFAULT_TESTSET.name})",
+        f"(default: {', '.join(path.name for path in DEFAULT_TESTSETS)})",
     )
     parser.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
     parser.add_argument(
@@ -545,7 +559,7 @@ def main() -> int:
     parser.add_argument("--modes", nargs="+", choices=list(MODES), default=list(MODES))
     parser.add_argument("--no-baseline", action="store_true", help="do not compare with the previous run")
     args = parser.parse_args()
-    testsets = args.testset or [DEFAULT_TESTSET]
+    testsets = args.testset or DEFAULT_TESTSETS
     if len({path.stem for path in testsets}) != len(testsets):
         parser.error("testset file names must differ: results are stored per file name")
     modes = [mode for mode in MODES if mode in args.modes]
