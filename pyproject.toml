@@ -7,7 +7,7 @@
 name = "retrieval-core"
 version = "0.1.0"
 description = "Ядро поиска по базе знаний «Витрина»: нарезка, клиенты embedder/Qdrant, search_kb"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 dependencies = [
     "pydantic>=2.7",
     "httpx>=0.27",
@@ -40,7 +40,7 @@ build-backend = "hatchling.build"
 packages = ["src/retrieval"]
 
 [tool.ruff]
-target-version = "py311"
+target-version = "py312"
 line-length = 120
 extend-exclude = [".zcode"]
 
