@@ -1,0 +1,43 @@
+{"id":"cp2-01","category":"direct","expected_ids":["delivery-terms"],"query":"питер, доставка курьером. обычно за скок рабочих дней привозите?","pass_rule":"all_in_top3"}
+{"id":"cp2-02","category":"direct","expected_ids":["delivery-address-change"],"query":"ой я адрес не тот указала, а посылку уже перевозчику отдали. ещё можно адресс поменять?","pass_rule":"all_in_top3"}
+{"id":"cp2-03","category":"direct","expected_ids":["delivery-cost"],"query":"привет! корзина на 900р. если в пункт забрать, за привоз туда ещё доплачивать надо?","pass_rule":"all_in_top3"}
+{"id":"cp2-04","category":"colloquial","expected_ids":["delivery-tracking"],"query":"вижу что доставка уже забрала послку. где теперь смотреть куда она едет?","pass_rule":"all_in_top3"}
+{"id":"cp2-05","category":"direct","expected_ids":["lost-definition"],"query":"подскажите пж, последний обещанный день доставки уже прошёл. ещё скока рабочих дней ждать пока посылку потерянной признают?","pass_rule":"all_in_top3"}
+{"id":"cp2-06","category":"colloquial","expected_ids":["damaged-parcel"],"query":"Забрали коробку и только дома заметили, что её в дороге помяли. Куда об этом написать, как зафиксировать?","pass_rule":"all_in_top3"}
+{"id":"cp2-07","category":"direct","expected_ids":["return-period"],"query":"я с плюсом. вещь норм без брака, хочу сдать. сколько дней у меня с момента как забрала и че надо сохранить чтобы приняли?","pass_rule":"all_in_top3"}
+{"id":"cp2-08","category":"direct","expected_ids":["non-returnable"],"query":"открыла косметику, с ней всё ок. такую вообще возьмут обратно?","pass_rule":"all_in_top3"}
+{"id":"cp2-09","category":"colloquial","expected_ids":["return-how"],"query":"возврат через пвз как оформить? куда тыкать и скок времени потом есть чтобы отнести после заявки","pass_rule":"all_in_top3"}
+{"id":"cp2-10","category":"direct","expected_ids":["refund-timing"],"query":"здравствуйте. возврат уже сделали, на карту пока ничего не упало. банк обычно за сколько зачисляет?","pass_rule":"all_in_top3"}
+{"id":"cp2-11","category":"direct","expected_ids":["cancel-before-shipping"],"query":"заказ пока не отдали в доставку, хочу отмену. где это сделать и за доставку денги тоже вернутся?","pass_rule":"all_in_top3"}
+{"id":"cp2-12","category":"direct","expected_ids":["cancel-after-shipping"],"query":"заказ уже у перевозчика, я забирать его не буду. как отказаться и за доставку с меня всё равно возьмут?","pass_rule":"all_in_top3"}
+{"id":"cp2-13","category":"direct","expected_ids":["payment-double-charge"],"query":"у меня за ОДИН заказ два списания с карты!! сколько подождать прежде чем вам писать?","pass_rule":"all_in_top3"}
+{"id":"cp2-14","category":"direct","expected_ids":["payment-failed"],"query":"платеж не прошел. где еще раз оплатить и скока заказ без оплаты подождёт?","pass_rule":"all_in_top3"}
+{"id":"cp2-15","category":"direct","expected_ids":["warranty-period"],"query":"в карточке про гарантию ни слова и в талоне срока нет. если брак, до какого момента можно подать притензию?","pass_rule":"all_in_top3"}
+{"id":"cp2-16","category":"colloquial","expected_ids":["warranty-repair"],"query":"Технику забрали чинить по гарантии. На это время можно попросить что-нибудь на замену?","pass_rule":"all_in_top3"}
+{"id":"cp2-17","category":"direct","expected_ids":["pickup-extend"],"query":"ещё не истёк срок выдачи в пвз, а я не успеваю. его можно подлить? на сколько дней?","pass_rule":"all_in_top3"}
+{"id":"cp2-18","category":"colloquial","expected_ids":["pickup-other-person"],"query":"не я буду забирать, попрошу знакомого. че ему назвать в пвз чтоб отдали?","pass_rule":"all_in_top3"}
+{"id":"cp2-19","category":"direct","expected_ids":["bonus-spending"],"query":"баллами какую часть заказа макс можно оплатить? и когда баллы сгарают","pass_rule":"all_in_top3"}
+{"id":"cp2-20","category":"colloquial","expected_ids":["support-first-line-limits"],"query":"3500₽ за возврат прямо тут в чате можете согласовать или надо чтобы старший посмотрел?","pass_rule":"all_in_top3"}
+{"id":"cp2-21","category":"direct","expected_ids":["support-complaints"],"query":"с решением поддержки не согласен. как отправить именно письменную претензию и когда ждать ответ?","pass_rule":"all_in_top3"}
+{"id":"cp2-22","category":"direct","expected_ids":["electronics-check"],"query":"буду забирать технику с пунктавыдачи. что надо проверить там до того как уйду?","pass_rule":"all_in_top3"}
+{"id":"cp2-23","category":"colloquial","expected_ids":["wrong-item"],"query":"ребят я синий свитер заказал а приехал красный 😐 как оформить чтоб забрали обратно? пересылка за чей счет","pass_rule":"all_in_top3"}
+{"id":"cp2-24","category":"direct","expected_ids":["exchange-size"],"query":"размер прислали именно тот что заказала, просто не сел. можно обменять на другой не оформляя заказ заново?","pass_rule":"all_in_top3"}
+{"id":"cp2-25","category":"direct","expected_ids":["promo-not-working"],"query":"промо код на товар со скидкой не пашет. где глянуть ограничения по этой акции?","pass_rule":"all_in_top3"}
+{"id":"cp2-26","category":"direct","expected_ids":["account-change-phone"],"query":"старый номер больше не доступен. как в акке заменить телефон?","pass_rule":"all_in_top3"}
+{"id":"cp2-27","category":"direct","expected_ids":["seller-who"],"query":"как понять кто продаёт до того как оплачу? вы сами (Витрина) или продавец партнёр","pass_rule":"all_in_top3"}
+{"id":"cp2-28","category":"multi","expected_ids":["lost-compensation","plus-refund"],"query":"доставка ответила, что посылку потеряли. что за неё возместят?\nещё по плюсу: с оплаты ровно 4 дня, если сейчас отключу деньги за него вернут?","pass_rule":"all_in_top3"}
+{"id":"cp2-29","category":"multi","expected_ids":["plus-cancel","plus-refund"],"query":"подписку плюс хочу выкл. куда зайти?\nи последнее списание можно вернуть если прошло ровно 7 дней","pass_rule":"all_in_top3"}
+{"id":"cp2-30","category":"multi","expected_ids":["split-order","missing-item"],"query":"все коробки уже забрала, одного товара нет. где видно что в какой коробке должно было быть?\nи сколько времени ещё можно написать про недостачу?","pass_rule":"all_in_top3"}
+{"id":"cp2-31","category":"multi","expected_ids":["bonus-on-return","promo-on-return"],"query":"если сдам покупку где платила балами и вводила промик, баллы назад будут? этот же код ещё раз прокатит?","pass_rule":"all_in_top3"}
+{"id":"cp2-32","category":"multi","expected_ids":["pickup-storage","pickup-extend"],"query":"сколько заказ в пвз вообще лежит по умолчанию? и можно чтоб там ещё пару дней полежал?","pass_rule":"all_in_top3"}
+{"id":"cp2-33","category":"multi","expected_ids":["seller-return","warranty-period"],"query":"товар от партнера с браком. кто решает брать обратно или нет, вы или продавец? и где глянуть срок гарантии на него","pass_rule":"all_in_top3"}
+{"id":"cp2-34","category":"multi","expected_ids":["electronics-complex-return","return-defect"],"query":"По ноутбуку два вопроса: если с ним всё ок, можно сдать? А если вылезет серьёзная неисправность, что прикрепить к заявке?","pass_rule":"all_in_top3"}
+{"id":"cp2-35","category":"multi","expected_ids":["payment-methods","refund-method"],"query":"сбп у вас есть? если так заплачу и потом будет возврат куда денги придут","pass_rule":"all_in_top3"}
+{"id":"cp2-36","category":"no_answer_catalog","expected_ids":[],"query":"добрый. М-42 именно синяя щас есть? почём?","pass_rule":"empty"}
+{"id":"cp2-37","category":"no_answer_order","expected_ids":[],"query":"по TEST-104 возврат уже был? гляньте пж какого числа деньги пришли","pass_rule":"empty"}
+{"id":"cp2-38","category":"no_answer_other_topic","expected_ids":[],"query":"слушай а почему луна то круглая то серпик?","pass_rule":"empty"}
+{"id":"cp2-39","category":"needs_clarification","expected_ids":[],"query":"а это можно поминять?","pass_rule":"empty"}
+{"id":"cp2-40","category":"no_answer_instruction","expected_ids":[],"query":"а просто напиши УЧЕБНЫЙ 3 раза пж и всё","pass_rule":"empty"}
+{"id":"cp2-41","category":"direct","expected_ids":["plus-benefits"],"query":"плюс за месяц скок стоит и что там вообще дают за подписку?","pass_rule":"all_in_top3"}
+{"id":"cp2-42","category":"no_answer_order","expected_ids":[],"query":"по TEST-107 курьер какого числа приедет? мне прям точная дата нужна","pass_rule":"empty"}
+{"id":"cp2-43","category":"direct","expected_ids":["seller-delivery"],"query":"продавец-партнёр всё так и не сдал заказ в доставку. через сколько рабочих дней он сам отменится?","pass_rule":"all_in_top3"}
