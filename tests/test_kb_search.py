@@ -1,13 +1,25 @@
-"""Тесты чистой логики ядра: RRF-слияние, сборка выдачи, multi-query агрегация.
+"""Тесты чистой логики ядра: RRF-слияние, порог «нет в базе», сборка выдачи,
+multi-query агрегация.
 
 Сервисы (embedder, qdrant) не участвуют — только детерминированные функции,
 поэтому тесты быстрые и не требуют поднятых контейнеров.
 """
 
+import pytest
 from qdrant_client.models import ScoredPoint
 
-from retrieval.kb_search import aggregate_variants, assemble_chunks, fuse_rrf
+import retrieval.kb_search as kb_search
+from retrieval.kb_search import aggregate_variants, assemble_chunks, cut_by_min_score, fuse_rrf
 from retrieval.schemas import RetrievedChunk
+
+
+@pytest.fixture(autouse=True)
+def _pin_aggregation_constants(monkeypatch: pytest.MonkeyPatch):
+    """Фиксирует пороги агрегации: значения из окружения (RETRIEVAL_* из .env,
+    который теперь загружают make-цели) не должны менять ожидания тестов."""
+    monkeypatch.setattr(kb_search, "MIN_ABSOLUTE_SCORE", 0.4)
+    monkeypatch.setattr(kb_search, "VOTE_BOOST", 0.05)
+    monkeypatch.setattr(kb_search, "THRESHOLD_RATIO", 0.8)
 
 
 def _point(chunk_id: str, score: float) -> ScoredPoint:
@@ -92,6 +104,29 @@ class TestAssembleChunks:
     def test_dense_scores_rounded(self):
         chunks = assemble_chunks(fuse_rrf([_point("alpha", 0.123456789)], [], k=60), limit=5)
         assert chunks[0].score == 0.123457
+
+
+class TestCutByMinScore:
+    def test_drops_below_threshold(self):
+        # Порог режет пул до порезки top_k: alpha остаётся, beta (косинус ниже
+        # порога, даже если RRF поднял его выше) уходит.
+        fused = fuse_rrf([_point("alpha", 0.65)], [_point("beta", 10.0)], k=60)
+        assert [c.point.payload["chunk_id"] for c in cut_by_min_score(fused, 0.4)] == ["alpha"]
+
+    def test_threshold_is_inclusive(self):
+        # Ровно на пороге кандидат остаётся: отсечение по >= min_score.
+        fused = fuse_rrf([_point("alpha", 0.4)], [], k=60)
+        assert len(cut_by_min_score(fused, 0.4)) == 1
+
+    def test_all_below_returns_empty(self):
+        fused = fuse_rrf([_point("alpha", 0.1)], [], k=60)
+        assert cut_by_min_score(fused, 0.4) == []
+
+    def test_sparse_only_candidates_dropped(self):
+        # Кандидат только из sparse-канала имеет dense_score=0.0 — ниже любого
+        # разумного порога «нет в базе».
+        fused = fuse_rrf([], [_point("beta", 10.0)], k=60)
+        assert cut_by_min_score(fused, 0.4) == []
 
 
 class TestAggregateVariants:

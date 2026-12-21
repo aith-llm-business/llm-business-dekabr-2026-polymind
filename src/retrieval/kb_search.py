@@ -22,9 +22,14 @@ from retrieval.schemas import DEFAULT_TOP_K, MAX_TOP_K, RetrievedChunk, SearchKB
 _HEADING_RE = re.compile(r"^##\s+(.+?)\s+\{#([a-z0-9-]+)\}\s*$")
 _ARTICLE_TITLE_RE = re.compile(r"^#\s+(.+?)\s*$")
 
-# Пороги multi-query агрегации: как в проекте churn_copilot (services/agent_service/src/core/rag.py).
-# Смысл: чанк, найденный несколькими вариантами запроса, получает буст,
-# а всё, что заметно хуже лучшего результата, отсекается.
+# Порог «нет в базе» (RETRIEVAL_MIN_SCORE): фрагменты с dense-косинусом ниже
+# отсекаются — score живёт на шкале семантической уверенности, а не гибридного
+# порядка (см. assemble_chunks). Работает в двух местах: отсечение пула в
+# search_kb (cut_by_min_score) и нижняя граница адаптивного порога multi-query
+# агрегации. Механика агрегации — из проекта churn_copilot
+# (services/agent_service/src/core/rag.py): чанк, найденный несколькими
+# вариантами запроса, получает буст, а всё, что заметно хуже лучшего
+# результата, отсекается.
 MIN_ABSOLUTE_SCORE = float(os.getenv("RETRIEVAL_MIN_SCORE", "0.4"))
 VOTE_BOOST = float(os.getenv("RETRIEVAL_VOTE_BOOST", "0.05"))
 THRESHOLD_RATIO = float(os.getenv("RETRIEVAL_THRESHOLD_RATIO", "0.8"))
@@ -136,34 +141,53 @@ def search_kb(
     embedder: EmbedderClient | None = None,
     collection: str = COLLECTION_NAME,
 ) -> list[RetrievedChunk]:
-    """Публичный вход компонента: запрос → топ-k фрагментов с оценками.
+    """Публичный вход компонента: запрос → до top_k фрагментов с оценками.
 
     Гибридный поиск: dense-канал (FRIDA) плюс sparse-канал (BM25), слияние
     RRF в ядре (fuse_rrf, константа k — RETRIEVAL_RRF_K). Порядок выдачи —
     гибридный (по RRF), score — dense-косинус, то есть семантическая
     уверенность на привычной шкале (см. assemble_chunks). Детерминирован:
     точный поиск в обоих каналах и тай-брейк по id дают одинаковую выдачу
-    для одинакового запроса. Аргументы валидируются той же моделью, из
-    которой собрана JSON-схема инструмента агента, — форма вызова совпадает
-    с будущим tool calling.
+    для одинакового запроса.
+
+    Порог «нет в базе» (RETRIEVAL_MIN_SCORE) применяется к пулу слияния до
+    порезки до top_k: слот в выдаче не занимает фрагмент с dense-косинусом
+    ниже порога, даже если гибридный порядок поставил его выше семантически
+    сильных (лексическое совпадение поднимает таких выше — см. fuse_rrf).
+    Если до порога не дотянул ни один фрагмент, возвращается пустой список —
+    как и обещает tool-схема: это честный отказ «информации в базе нет»,
+    а не выдача слабых фрагментов.
+
+    Аргументы валидируются той же моделью, из которой собрана JSON-схема
+    инструмента агента, — форма вызова совпадает с будущим tool calling.
     """
     request = SearchKBRequest(query=query, top_k=min(top_k, MAX_TOP_K))
     client = embedder or EmbedderClient()
-    return _fetch_hybrid(request.query, request.top_k, client, collection)
+    return _fetch_hybrid(request.query, request.top_k, client, collection, min_score=MIN_ABSOLUTE_SCORE)
 
 
-def _fetch_hybrid(query: str, limit: int, embedder: EmbedderClient, collection: str) -> list[RetrievedChunk]:
+def _fetch_hybrid(
+    query: str,
+    limit: int,
+    embedder: EmbedderClient,
+    collection: str,
+    *,
+    min_score: float | None = None,
+) -> list[RetrievedChunk]:
     """Гибридная выборка по одному запросу.
 
     Оба канала (dense и sparse) ищутся с запасом channel_limit, списки
     сливаются RRF (fuse_rrf), итог режется до limit. channel_limit не меньше
     CHANNEL_LIMIT, чтобы слияние работало по репрезентативному пулу даже при
     маленьком limit. Dense-косинус приходит прямо из dense-поиска, отдельный
-    запрос за векторами кандидатов не нужен."""
+    запрос за векторами кандидатов не нужен. min_score — порог «нет в базе»:
+    None оставляет весь пул (так делает multi-query, порог применяет
+    агрегация), значение отсекает слабых кандидатов до порезки top_k
+    (так делает search_kb)."""
     dense_vector = embedder.get_embeddings([query], "search_query")[0]
     sparse_vector = embedder.get_sparse_embeddings([query])[0]
     channel_limit = max(limit, CHANNEL_LIMIT)
-    return _qdrant_hybrid(dense_vector, sparse_vector, channel_limit, limit, collection)
+    return _qdrant_hybrid(dense_vector, sparse_vector, channel_limit, limit, collection, min_score=min_score)
 
 
 def _qdrant_hybrid(
@@ -172,6 +196,8 @@ def _qdrant_hybrid(
     channel_limit: int,
     limit: int,
     collection: str,
+    *,
+    min_score: float | None = None,
 ) -> list[RetrievedChunk]:
     """Гибридный поиск в Qdrant по готовым векторам запроса (qdrant-часть
     выборки, без обращений к embedder). Своё соединение на вызов: вызывается
@@ -182,7 +208,12 @@ def _qdrant_hybrid(
         sparse_points = search_sparse(sparse_vector, channel_limit, collection=collection, client=qdrant)
         if not dense_points and not sparse_points:
             return []
-        return assemble_chunks(fuse_rrf(dense_points, sparse_points), limit)
+        fused = fuse_rrf(dense_points, sparse_points)
+        if min_score is not None:
+            fused = cut_by_min_score(fused, min_score)
+            if not fused:
+                return []
+        return assemble_chunks(fused, limit)
     finally:
         qdrant.close()
 
@@ -206,7 +237,7 @@ def fuse_rrf(
     каналами, а косинус и BM25-скор имеют разные масштабы. Порядок результата
     — по баллу, при равенстве — по chunk_id (детерминизм). Кандидат, найденный
     только sparse, сохраняется с dense_score=0.0 — порог отсечения отфильтрует
-    его на уровне агрегации."""
+    его (в search_kb — cut_by_min_score, в multi-query — порог агрегации)."""
     if k is None:
         k = RRF_K
     rrf_scores: dict[str, float] = {}
@@ -233,6 +264,14 @@ def fuse_rrf(
         )
     candidates.sort(key=lambda c: (-c.rrf_score, (c.point.payload or {}).get("chunk_id", str(c.point.id))))
     return candidates
+
+
+def cut_by_min_score(fused: list[FusedCandidate], min_score: float) -> list[FusedCandidate]:
+    """Порог «нет в базе» (чистая функция — под тесты): убирает кандидатов,
+    чей dense-косинус ниже min_score. Порядок слияния не меняется, отсечение
+    работает до порезки top_k — освободившиеся слоты в выдаче занимают сильные
+    кандидаты из глубины пула, лексический шум не съедает слот в контексте."""
+    return [candidate for candidate in fused if candidate.dense_score >= min_score]
 
 
 def assemble_chunks(fused: list[FusedCandidate], limit: int) -> list[RetrievedChunk]:
@@ -281,6 +320,8 @@ def search_kb_multi(
     # ответов qdrant пулом потоков). Каждый поток ходит своим соединением,
     # map сохраняет порядок вариантов — детерминизм не страдает; сбой любого
     # варианта пробрасывается (fail-fast, как и в последовательном варианте).
+    # Порог здесь не применяется: отсечение слабых делает агрегация
+    # адаптивным порогом по всем вариантам сразу.
     with ThreadPoolExecutor(max_workers=min(len(query_variants), 8)) as executor:
         chunk_lists = list(
             executor.map(
