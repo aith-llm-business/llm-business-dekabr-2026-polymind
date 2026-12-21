@@ -9,7 +9,7 @@ import pytest
 from qdrant_client.models import ScoredPoint
 
 import retrieval.kb_search as kb_search
-from retrieval.kb_search import aggregate_variants, assemble_chunks, cut_by_min_score, fuse_rrf
+from retrieval.kb_search import aggregate_variants, apply_refusal_threshold, assemble_chunks, fuse_rrf
 from retrieval.schemas import RetrievedChunk
 
 
@@ -106,27 +106,43 @@ class TestAssembleChunks:
         assert chunks[0].score == 0.123457
 
 
-class TestCutByMinScore:
-    def test_drops_below_threshold(self):
-        # Порог режет пул до порезки top_k: alpha остаётся, beta (косинус ниже
-        # порога, даже если RRF поднял его выше) уходит.
-        fused = fuse_rrf([_point("alpha", 0.65)], [_point("beta", 10.0)], k=60)
-        assert [c.point.payload["chunk_id"] for c in cut_by_min_score(fused, 0.4)] == ["alpha"]
+class TestRefusalThreshold:
+    def test_all_below_threshold_refuses(self):
+        # Лучший dense-косинус пула ниже порога — запрос целиком мимо базы:
+        # отказ (пустой список), как и обещает tool-схема.
+        fused = fuse_rrf([_point("alpha", 0.1)], [], k=60)
+        assert apply_refusal_threshold(fused, 0.4) == []
 
     def test_threshold_is_inclusive(self):
-        # Ровно на пороге кандидат остаётся: отсечение по >= min_score.
+        # Ровно на пороге запрос считается «в базе»: отказ по < min_score.
         fused = fuse_rrf([_point("alpha", 0.4)], [], k=60)
-        assert len(cut_by_min_score(fused, 0.4)) == 1
+        assert [c.point.payload["chunk_id"] for c in apply_refusal_threshold(fused, 0.4)] == ["alpha"]
 
-    def test_all_below_returns_empty(self):
-        fused = fuse_rrf([_point("alpha", 0.1)], [], k=60)
-        assert cut_by_min_score(fused, 0.4) == []
+    def test_weak_fragment_survives_strong_leader(self):
+        # Мульти-интентный вопрос: лидер выше порога, второй эталон ниже —
+        # оба остаются. Порог решает по запросу, а не по каждому фрагменту:
+        # per-fragment отсечение теряло второй эталон (cp2-28/29/34 замера).
+        fused = fuse_rrf([_point("leader", 0.43), _point("second", 0.386)], [], k=60)
+        assert [c.point.payload["chunk_id"] for c in apply_refusal_threshold(fused, 0.4)] == ["leader", "second"]
 
-    def test_sparse_only_candidates_dropped(self):
-        # Кандидат только из sparse-канала имеет dense_score=0.0 — ниже любого
-        # разумного порога «нет в базе».
-        fused = fuse_rrf([], [_point("beta", 10.0)], k=60)
-        assert cut_by_min_score(fused, 0.4) == []
+    def test_weak_above_strong_by_rrf_stays_in_place(self):
+        # Отказ не подменяется отсечением: лексический шум (0.275, поднят
+        # BM25 на первое место) остаётся выше семантически сильного эталона
+        # (0.567), если запрос «в базе» (сценарий cp2-25 замера).
+        dense = [_point("noise", 0.275), _point("gold", 0.567)]
+        fused = fuse_rrf(dense, [_point("noise", 10.0)], k=60)
+        result = apply_refusal_threshold(fused, 0.4)
+        assert [c.point.payload["chunk_id"] for c in result] == ["noise", "gold"]
+
+    def test_sparse_only_candidates_dropped_from_answer(self):
+        # Кандидат только из sparse-канала (dense_score=0.0) не попадает в
+        # выдачу: score обязан лежать на шкале dense-косинуса, а 0.0 не
+        # поднимает максимум пула.
+        fused = fuse_rrf([_point("alpha", 0.65)], [_point("beta", 10.0)], k=60)
+        assert [c.point.payload["chunk_id"] for c in apply_refusal_threshold(fused, 0.4)] == ["alpha"]
+
+    def test_empty_pool_refuses(self):
+        assert apply_refusal_threshold([], 0.4) == []
 
 
 class TestAggregateVariants:

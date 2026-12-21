@@ -30,8 +30,8 @@ def cmd_search(args: argparse.Namespace) -> int:
         print(json.dumps([chunk.model_dump() for chunk in chunks], ensure_ascii=False, indent=2))
         return 0
     if not chunks:
-        # Пустая выдача — честный отказ «нет в базе»: всё ниже порога.
-        print("Ничего не найдено: все фрагменты ниже порога «нет в базе» (RETRIEVAL_MIN_SCORE).")
+        # Пустая выдача — честный отказ «нет в базе»: лучший фрагмент пула ниже порога.
+        print("Ничего не найдено: лучший dense-косинус пула ниже порога «нет в базе» (RETRIEVAL_MIN_SCORE).")
         return 0
     for i, chunk in enumerate(chunks, start=1):
         print(f"{i}. [{chunk.score:.4f}] {chunk.article_title} — {chunk.heading}")
