@@ -1,6 +1,6 @@
 """Сервис эмбеддингов: единственное место, где живут FRIDA и BM25.
 
-API совместим с churn_copilot: POST /embeddings {texts, task} -> {embeddings}.
+POST /embeddings {texts, task} -> {embeddings}.
 Префиксы задач (search_query / search_document) навешиваются здесь —
 клиенты ядра об этой детали модели не знают. /health после загрузки модели
 отдаёт размерность dense-вектора: indexer берёт её оттуда при создании коллекции.
@@ -45,7 +45,6 @@ MAX_BATCH_SIZE = int(os.getenv("EMBEDDING_MAX_BATCH", "64"))
 TASK_PREFIXES: dict[str, str] = {
     "search_query": "search_query: ",
     "search_document": "search_document: ",
-    "paraphrase": "paraphrase: ",
 }
 
 model: SentenceTransformer | None = None
@@ -78,7 +77,7 @@ app = FastAPI(
 
 class EmbeddingRequest(BaseModel):
     texts: list[str] = Field(..., min_length=1, description="Тексты для эмбеддинга (без префиксов задач)")
-    task: Literal["search_document", "search_query", "paraphrase"]
+    task: Literal["search_document", "search_query"]
 
 
 class EmbeddingResponse(BaseModel):

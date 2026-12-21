@@ -11,7 +11,7 @@ from typing import Literal
 import httpx
 from qdrant_client.models import SparseVector
 
-EmbedTask = Literal["search_query", "search_document", "paraphrase"]
+EmbedTask = Literal["search_query", "search_document"]
 
 DEFAULT_EMBEDDER_URL = "http://localhost:8100"
 
