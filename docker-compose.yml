@@ -7,8 +7,10 @@
 #             docker compose --profile eval run --rm eval
 #
 # Конфиг берётся из .env (см. .env.example): EMBEDDING_MODEL, EMBEDDING_DEVICE
-# задают модель и устройство embedder'а; URL между контейнерами — имена сервисов,
-# хостовые значения из .env нужны CLI и eval на хосте.
+# задают модель и устройство embedder'а; indexer и eval получают .env целиком
+# через env_file (required: false — цели работают и без .env, на дефолтах кода),
+# но URL в environment перекрывают хостовые значения из .env: внутри
+# compose-сети контейнеры ходят по именам сервисов.
 
 # Ротация логов на docker-драйвере: без лимитов json-file растёт бесконечно.
 x-logging: &default-logging
@@ -62,6 +64,10 @@ services:
       dockerfile: services/indexer/Dockerfile
     logging: *default-logging
     profiles: ["indexing"]
+    # .env целиком; строки environment ниже перекрывают хостовые URL из него
+    env_file:
+      - path: .env
+        required: false
     environment:
       - QDRANT_URL=http://qdrant:6333
       - EMBEDDER_URL=http://embedder:8100
@@ -80,6 +86,10 @@ services:
       dockerfile: services/eval/Dockerfile
     logging: *default-logging
     profiles: ["eval"]
+    # .env целиком; строки environment ниже перекрывают хостовые URL из него
+    env_file:
+      - path: .env
+        required: false
     environment:
       - QDRANT_URL=http://qdrant:6333
       - EMBEDDER_URL=http://embedder:8100

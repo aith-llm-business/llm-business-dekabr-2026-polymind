@@ -35,7 +35,8 @@ SPARSE_LANGUAGE = os.getenv("EMBEDDING_SPARSE_LANGUAGE", "russian")
 # При смене корпуса — перемерить.
 SPARSE_AVG_LEN = float(os.getenv("EMBEDDING_SPARSE_AVG_LEN", "37"))
 CACHE_DIR = os.getenv("EMBEDDING_CACHE_DIR", "/app/cache")
-EMBEDDER_PORT = int(os.getenv("EMBEDDER_PORT", "8100"))
+# Порт зафиксирован: на 8100 завязаны EXPOSE/CMD образа, ports и healthcheck
+# в docker-compose.yml — переменная окружения здесь не работает.
 MAX_BATCH_SIZE = int(os.getenv("EMBEDDING_MAX_BATCH", "64"))
 
 # Префиксы задач FRIDA: обучение модели подразумевает разные префиксы для
@@ -156,4 +157,4 @@ def sparse_embeddings(request: SparseEmbeddingRequest) -> SparseEmbeddingRespons
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=EMBEDDER_PORT)
+    uvicorn.run(app, host="0.0.0.0", port=8100)

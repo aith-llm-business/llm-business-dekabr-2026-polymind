@@ -58,7 +58,7 @@
 
 ## Локальный запуск
 
-Нужны Docker (с compose v2) и [uv](https://docs.astral.sh/uv/). Компонент сборки контекста — `src/retrieval`, инфраструктура — `services/` и `docker-compose.yml`: сервисы `qdrant` и `embedder` постоянные, `indexer` и `eval` разовые (запускаются под профилями compose, только по явному указанию).
+Нужны Docker (с compose v2.24 или новее: в compose-файле используется `env_file` с `required: false`) и [uv](https://docs.astral.sh/uv/). Компонент сборки контекста — `src/retrieval`, инфраструктура — `services/` и `docker-compose.yml`: сервисы `qdrant` и `embedder` постоянные, `indexer` и `eval` разовые (запускаются под профилями compose, только по явному указанию).
 
 1. Скопируйте `.env.example` в `.env` командой `cp .env.example .env` и заполните в локальном `.env` ключ `LLM_API_KEY` и базовый URL `LLM_BASE_URL`. Модели подключаются через API, совместимый с OpenAI. Для поиска по базе знаний ключ LLM не нужен — он понадобится агенту на следующих этапах.
 2. `make install` — виртуальное окружение и зависимости (uv sync).

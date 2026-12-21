@@ -3,6 +3,11 @@
 
 COMPOSE := docker compose
 
+# .env создаётся из .env.example (шаг 1 в README). Если файл есть, все uv-цели
+# читают его значения (--env-file); если нет — работают на дефолтах кода,
+# которые совпадают с .env.example.
+ENV_FILE := $(if $(wildcard .env),--env-file .env,)
+
 .PHONY: help
 help:
 	@echo "make install        — создать venv и поставить зависимости (uv, включая dev)"
@@ -34,7 +39,7 @@ index:
 .PHONY: search
 ifdef QUERY
 search:
-	uv run python -m retrieval.cli search "$(QUERY)" --top-k 5
+	uv run $(ENV_FILE) python -m retrieval.cli search "$(QUERY)"
 else
 search:
 	@echo "Использование: make search QUERY=\"как вернуть товар\"" && exit 1
@@ -43,7 +48,7 @@ endif
 .PHONY: tool-result
 ifdef QUERY
 tool-result:
-	uv run python -m retrieval.cli tool-result "$(QUERY)" --top-k 5
+	uv run $(ENV_FILE) python -m retrieval.cli tool-result "$(QUERY)"
 else
 tool-result:
 	@echo "Использование: make tool-result QUERY=\"как вернуть товар\"" && exit 1
@@ -51,15 +56,15 @@ endif
 
 .PHONY: tool-schema
 tool-schema:
-	uv run python -m retrieval.cli tool-schema --write
+	uv run $(ENV_FILE) python -m retrieval.cli tool-schema --write
 
 .PHONY: list-chunks
 list-chunks:
-	uv run python -m retrieval.cli list-chunks
+	uv run $(ENV_FILE) python -m retrieval.cli list-chunks
 
 .PHONY: eval
 eval:
-	uv run python eval/retrieval/run_eval.py
+	uv run $(ENV_FILE) python eval/retrieval/run_eval.py
 
 .PHONY: eval-docker
 eval-docker:
@@ -79,7 +84,7 @@ down:
 
 .PHONY: test
 test:
-	uv run pytest
+	uv run $(ENV_FILE) pytest
 
 .PHONY: lint
 lint:
