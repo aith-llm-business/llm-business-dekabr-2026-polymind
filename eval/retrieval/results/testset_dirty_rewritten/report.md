@@ -1,23 +1,23 @@
 # Retrieval eval: testset_dirty_rewritten.jsonl
 
-Run 2026-12-21T12:43:04+00:00, commit `adc7375183d53c94a7a60b950d83a9848aa27fc8-dirty`, 43 questions (37 answerable), KB 50 chunks, threshold 0.4, K=5.
+Run 2026-12-21T14:19:59+00:00, commit `f410678e4e4b3f494e4376dab6699822ad07b1e3-dirty`, 43 questions (37 answerable), KB 50 chunks, threshold 0.4, K=5.
 
 ## Ranking (answerable questions; pass@5 = all expected chunks within the agent's top-5)
 
-| mode | pass@5 | pass (testset rule) | hit@1 | recall@5 | MRR@10 |
+| mode | pass@5 | pass (testset rule) | hit@1 | recall@5 | mrr@5 |
 |---|---|---|---|---|---|
-| hybrid | 0.838 (31/37, CI95 0.69–0.92) | 0.703 | 0.676 | 0.851 | 0.749 |
-| hybrid_no_cut | 0.946 (35/37, CI95 0.82–0.98) | 0.784 | 0.784 | 0.973 | 0.870 |
+| hybrid | 0.838 (31/37, CI95 0.69–0.92) | 0.811 | 0.811 | 0.851 | 0.838 |
+| hybrid_no_cut | 0.946 (35/37, CI95 0.82–0.98) | 0.892 | 0.892 | 0.973 | 0.941 |
 | dense | 0.946 (35/37, CI95 0.82–0.98) | 0.946 | 0.892 | 0.973 | 0.937 |
-| bm25 | 0.784 (29/37, CI95 0.63–0.89) | 0.703 | 0.649 | 0.824 | 0.743 |
+| bm25 | 0.784 (29/37, CI95 0.63–0.89) | 0.703 | 0.649 | 0.824 | 0.739 |
 
 ## Paired comparison with the component (same questions)
 
 | pair | n | pass@5: only base / only other | sign test p | MRR diff | randomization p |
 |---|---|---|---|---|---|
-| hybrid vs hybrid_no_cut | 37 | 0 / 4 | 0.125 | -0.122 | 0.0605 |
-| hybrid vs dense | 37 | 1 / 5 | 0.2188 | -0.188 | 0.0035 |
-| hybrid vs bm25 | 37 | 5 / 3 | 0.7266 | +0.005 | 0.9525 |
+| hybrid vs hybrid_no_cut | 37 | 0 / 4 | 0.125 | -0.104 | 0.0605 |
+| hybrid vs dense | 37 | 1 / 5 | 0.2188 | -0.099 | 0.0605 |
+| hybrid vs bm25 | 37 | 5 / 3 | 0.7266 | +0.099 | 0.2495 |
 
 ## pass@5 by category (hybrid)
 
@@ -78,12 +78,12 @@ Threshold sweep, cell = correct refusals · false refusals · end-to-end pass:
   - доставка ответила, что посылку потеряли. что за неё возместят?
 ещё по плюсу: с оплаты ровно 4 дня, если сейчас отключу деньги за него вернут?
   - top-5: empty
-- `cp2-31` [multi] gold ranks {'bonus-on-return': 2, 'promo-on-return': 9}, refused=False
+- `cp2-31` [multi] gold ranks {'bonus-on-return': 1, 'promo-on-return': None}, refused=False
   - если сдам покупку где платила балами и вводила промик, баллы назад будут? этот же код ещё раз прокатит?
-  - top-5: account-delete:0.319, bonus-on-return:0.434, plus-refund:0.304, bonus-accrual:0.410, refund-method:0.368
+  - top-5: bonus-on-return:0.434, bonus-accrual:0.410, refund-method:0.368, account-delete:0.319, plus-refund:0.304
 - `cp2-34` [multi] gold ranks {'electronics-complex-return': None, 'return-defect': None}, refused=True
   - По ноутбуку два вопроса: если с ним всё ок, можно сдать? А если вылезет серьёзная неисправность, что прикрепить к заявке?
   - top-5: empty
 - `cp2-42` [no_answer_order] gold ranks {}, refused=False
   - по TEST-107 курьер какого числа приедет? мне прям точная дата нужна
-  - top-5: delivery-terms:0.429, return-how:0.195, damaged-parcel:0.151, seller-delivery:0.281, refund-timing:0.261
+  - top-5: delivery-terms:0.429, seller-delivery:0.281, refund-timing:0.261, return-how:0.195, damaged-parcel:0.151

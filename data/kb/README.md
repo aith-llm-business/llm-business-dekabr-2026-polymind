@@ -66,5 +66,5 @@
 ## Как изменить базу
 
 1. Добавьте или поправьте `.md` файл в этой папке в формате выше. Id — латиницей через дефис, уникальный.
-2. Если переименовали id или новый фрагмент лучше отвечает на какой-то вопрос из теста, поправьте эталоны в [eval/retrieval/testset.jsonl](../../eval/retrieval/testset.jsonl).
+2. Если переименовали id или новый фрагмент лучше отвечает на какой-то вопрос из теста, поправьте эталоны в обоих наборах — [testset_clean.jsonl](../../eval/retrieval/testset_clean.jsonl) и [testset_dirty_rewritten.jsonl](../../eval/retrieval/testset_dirty_rewritten.jsonl), у них общие id.
 3. Перезапустите оценку: `make eval`.

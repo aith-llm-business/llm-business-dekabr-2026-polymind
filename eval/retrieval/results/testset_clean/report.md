@@ -1,23 +1,23 @@
 # Retrieval eval: testset_clean.jsonl
 
-Run 2026-12-21T12:42:39+00:00, commit `adc7375183d53c94a7a60b950d83a9848aa27fc8-dirty`, 43 questions (37 answerable), KB 50 chunks, threshold 0.4, K=5.
+Run 2026-12-21T14:19:32+00:00, commit `f410678e4e4b3f494e4376dab6699822ad07b1e3-dirty`, 43 questions (37 answerable), KB 50 chunks, threshold 0.4, K=5.
 
 ## Ranking (answerable questions; pass@5 = all expected chunks within the agent's top-5)
 
-| mode | pass@5 | pass (testset rule) | hit@1 | recall@5 | MRR@10 |
+| mode | pass@5 | pass (testset rule) | hit@1 | recall@5 | mrr@5 |
 |---|---|---|---|---|---|
-| hybrid | 0.892 (33/37, CI95 0.75–0.96) | 0.892 | 0.892 | 0.892 | 0.892 |
-| hybrid_no_cut | 1.000 (37/37, CI95 0.91–1.00) | 1.000 | 0.973 | 1.000 | 0.986 |
+| hybrid | 0.892 (33/37, CI95 0.75–0.96) | 0.892 | 0.838 | 0.892 | 0.865 |
+| hybrid_no_cut | 1.000 (37/37, CI95 0.91–1.00) | 1.000 | 0.946 | 1.000 | 0.973 |
 | dense | 1.000 (37/37, CI95 0.91–1.00) | 1.000 | 0.946 | 1.000 | 0.973 |
-| bm25 | 0.973 (36/37, CI95 0.86–0.99) | 0.892 | 0.838 | 0.973 | 0.900 |
+| bm25 | 0.973 (36/37, CI95 0.86–0.99) | 0.892 | 0.838 | 0.973 | 0.896 |
 
 ## Paired comparison with the component (same questions)
 
 | pair | n | pass@5: only base / only other | sign test p | MRR diff | randomization p |
 |---|---|---|---|---|---|
-| hybrid vs hybrid_no_cut | 37 | 0 / 4 | 0.125 | -0.095 | 0.1239 |
-| hybrid vs dense | 37 | 0 / 4 | 0.125 | -0.081 | 0.2496 |
-| hybrid vs bm25 | 37 | 0 / 3 | 0.25 | -0.008 | 0.9598 |
+| hybrid vs hybrid_no_cut | 37 | 0 / 4 | 0.125 | -0.108 | 0.1239 |
+| hybrid vs dense | 37 | 0 / 4 | 0.125 | -0.108 | 0.1239 |
+| hybrid vs bm25 | 37 | 0 / 3 | 0.25 | -0.032 | 0.6176 |
 
 ## pass@5 by category (hybrid)
 
@@ -82,4 +82,4 @@ Threshold sweep, cell = correct refusals · false refusals · end-to-end pass:
   - top-5: exchange-size:0.431, delivery-address-change:0.376, exchange-defect:0.376, wrong-item:0.311, account-change-phone:0.260
 - `cp2-42` [no_answer_order] gold ranks {}, refused=False
   - Когда курьер привезёт именно заказ TEST-107? Нужна точная дата.
-  - top-5: delivery-terms:0.419, return-how:0.218, delivery-cost:0.270, damaged-parcel:0.195, missing-item:0.266
+  - top-5: delivery-terms:0.419, delivery-cost:0.270, missing-item:0.266, return-how:0.218, damaged-parcel:0.195

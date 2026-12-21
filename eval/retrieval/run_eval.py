@@ -50,7 +50,7 @@ from retrieval.kb_search import (
     search_kb,
 )
 from retrieval.qdrant_store import COLLECTION_NAME, get_client, search_dense, search_sparse
-from retrieval.schemas import DEFAULT_TOP_K, MAX_TOP_K
+from retrieval.schemas import DEFAULT_TOP_K
 
 EVAL_DIR = Path(__file__).resolve().parent
 # Clean questions are the reference; the same ids rewritten in chat style are compared against them.
@@ -62,8 +62,9 @@ DEFAULT_OUT_DIR = EVAL_DIR / "results"
 K = DEFAULT_TOP_K
 HEADLINE = f"pass@{K}"
 RECALL = f"recall@{K}"
-# Rankings are fetched deeper than K to see how far the misses fall.
-FETCH_DEPTH = MAX_TOP_K
+# Every mode is asked for exactly K results: search_kb selects its top_k by RRF and only then
+# reorders them by dense cosine, so a deeper request would show a different top-K than the agent gets.
+MRR = f"mrr@{K}"
 EMBED_BATCH = 64
 THRESHOLD_SWEEP = [round(0.20 + 0.05 * i, 2) for i in range(13)]
 # Paired randomization test: Monte Carlo sign flips with a fixed seed, so p-values are reproducible.
@@ -119,8 +120,8 @@ def load_testset(path: Path, known_ids: set[str]) -> list[Case]:
         )
         if case.pass_rule != "empty" and not RULE_RE.match(case.pass_rule):
             raise ValueError(f"{where}: pass_rule must be all_in_topN, any_in_topN or empty")
-        if case.rule and not 1 <= case.rule[1] <= FETCH_DEPTH:
-            raise ValueError(f"{where}: N in pass_rule must be between 1 and {FETCH_DEPTH}")
+        if case.rule and not 1 <= case.rule[1] <= K:
+            raise ValueError(f"{where}: N in pass_rule must be between 1 and {K} (the depth the agent gets)")
         if case.answerable != bool(case.expected_ids):
             raise ValueError(f"{where}: expected_ids must be empty exactly when pass_rule is 'empty'")
         if not case.answerable and case.acceptable_ids:
@@ -157,8 +158,7 @@ def retrieve_hybrid(queries: list[str]) -> list[Ranking]:
     embedder = EmbedderClient()
     try:
         return [
-            [(chunk.chunk_id, chunk.score) for chunk in search_kb(query, FETCH_DEPTH, embedder=embedder)]
-            for query in queries
+            [(chunk.chunk_id, chunk.score) for chunk in search_kb(query, K, embedder=embedder)] for query in queries
         ]
     finally:
         embedder.close()
@@ -172,7 +172,7 @@ def retrieve_hybrid_no_cut(queries: list[str]) -> list[Ranking]:
     """
     embedder = EmbedderClient()
     qdrant = get_client()
-    channel_limit = max(FETCH_DEPTH, CHANNEL_LIMIT)
+    channel_limit = max(K, CHANNEL_LIMIT)
     try:
         rankings = []
         for start in range(0, len(queries), EMBED_BATCH):
@@ -184,7 +184,7 @@ def retrieve_hybrid_no_cut(queries: list[str]) -> list[Ranking]:
                     search_dense(dense_vector, channel_limit, client=qdrant),
                     search_sparse(sparse_vector, channel_limit, client=qdrant),
                 )
-                rankings.append([(chunk.chunk_id, chunk.score) for chunk in assemble_chunks(fused, FETCH_DEPTH)])
+                rankings.append([(chunk.chunk_id, chunk.score) for chunk in assemble_chunks(fused, K)])
         return rankings
     finally:
         embedder.close()
@@ -203,7 +203,7 @@ def retrieve_channel(queries: list[str], channel: str) -> list[Ranking]:
             else:
                 vectors, search = embedder.get_sparse_embeddings(batch), search_sparse
             for vector in vectors:
-                points = search(vector, FETCH_DEPTH, client=qdrant)
+                points = search(vector, K, client=qdrant)
                 rankings.append([(point.payload["chunk_id"], point.score) for point in points])
         return rankings
     finally:
@@ -341,7 +341,7 @@ def summarize(cases: list[Case], rows: list[dict], threshold: float | None) -> d
             "pass": proportion([row["pass"] for row in answerable]),
             "hit@1": proportion([row["hit@1"] for row in answerable]),
             f"mean_{RECALL}": round(statistics.mean(row[RECALL] for row in answerable), 3),
-            "mrr@10": round(statistics.mean(row["rr"] for row in answerable), 3),
+            MRR: round(statistics.mean(row["rr"] for row in answerable), 3),
         }
         by_category: dict[str, list[dict]] = defaultdict(list)
         for row in answerable:
@@ -381,7 +381,7 @@ def headline_metrics(mode_summary: dict) -> dict[str, float]:
         HEADLINE: mode_summary.get(HEADLINE, {}).get("value"),
         "pass": mode_summary.get("pass", {}).get("value"),
         "hit@1": mode_summary.get("hit@1", {}).get("value"),
-        "mrr@10": mode_summary.get("mrr@10"),
+        MRR: mode_summary.get(MRR),
         "correct_refusal": mode_summary.get("refusal", {}).get("correct_refusal", {}).get("value"),
         "end_to_end_pass": mode_summary.get("refusal", {}).get("end_to_end_pass", {}).get("value"),
     }
@@ -436,13 +436,13 @@ def render_report(meta: dict, summaries: dict, comparisons: dict, baseline: dict
             "",
             f"## Ranking (answerable questions; {HEADLINE} = all expected chunks within the agent's top-{K})",
             "",
-            f"| mode | {HEADLINE} | pass (testset rule) | hit@1 | {RECALL} | MRR@10 |",
+            f"| mode | {HEADLINE} | pass (testset rule) | hit@1 | {RECALL} | {MRR} |",
         ]
         lines += ["|---|---|---|---|---|---|"]
         for mode, s in ranked.items():
             lines.append(
                 f"| {mode} | {fmt(s[HEADLINE])} | {s['pass']['value']:.3f} | {s['hit@1']['value']:.3f} "
-                f"| {s[f'mean_{RECALL}']:.3f} | {s['mrr@10']:.3f} |"
+                f"| {s[f'mean_{RECALL}']:.3f} | {s[MRR]:.3f} |"
             )
     if comparisons:
         lines += ["", "## Paired comparison with the component (same questions)", ""]
@@ -615,7 +615,6 @@ def main() -> int:
             "embedder": {key: health.get(key) for key in ("model", "sparse_model", "device")},
             "params": {
                 "K": K,
-                "fetch_depth": FETCH_DEPTH,
                 "channel_limit": CHANNEL_LIMIT,
                 "rrf_k": RRF_K,
                 "threshold": args.threshold,

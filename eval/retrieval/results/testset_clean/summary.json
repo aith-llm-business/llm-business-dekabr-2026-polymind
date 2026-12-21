@@ -1,7 +1,7 @@
 {
   "meta": {
-    "run_at": "2026-12-21T12:42:39+00:00",
-    "git_commit": "adc7375183d53c94a7a60b950d83a9848aa27fc8-dirty",
+    "run_at": "2026-12-21T14:19:32+00:00",
+    "git_commit": "f410678e4e4b3f494e4376dab6699822ad07b1e3-dirty",
     "testset": "testset_clean.jsonl",
     "testset_sha256": "161f8aedee90912b9e9f3bb75bded5dd240b422f6eb1ba6a6aed7678cc075fde",
     "n_cases": 43,
@@ -16,7 +16,6 @@
     },
     "params": {
       "K": 5,
-      "fetch_depth": 10,
       "channel_limit": 24,
       "rrf_k": 60.0,
       "threshold": 0.4,
@@ -49,16 +48,16 @@
         ]
       },
       "hit@1": {
-        "value": 0.892,
-        "k": 33,
+        "value": 0.838,
+        "k": 31,
         "n": 37,
         "ci95": [
-          0.753,
-          0.957
+          0.689,
+          0.923
         ]
       },
       "mean_recall@5": 0.892,
-      "mrr@10": 0.892,
+      "mrr@5": 0.865,
       "pass@5_by_category": {
         "colloquial": {
           "value": 0.571,
@@ -584,16 +583,16 @@
         ]
       },
       "hit@1": {
-        "value": 0.973,
-        "k": 36,
+        "value": 0.946,
+        "k": 35,
         "n": 37,
         "ci95": [
-          0.862,
-          0.995
+          0.823,
+          0.985
         ]
       },
       "mean_recall@5": 1.0,
-      "mrr@10": 0.986,
+      "mrr@5": 0.973,
       "pass@5_by_category": {
         "colloquial": {
           "value": 1.0,
@@ -1128,7 +1127,7 @@
         ]
       },
       "mean_recall@5": 1.0,
-      "mrr@10": 0.973,
+      "mrr@5": 0.973,
       "pass@5_by_category": {
         "colloquial": {
           "value": 1.0,
@@ -1663,7 +1662,7 @@
         ]
       },
       "mean_recall@5": 0.973,
-      "mrr@10": 0.9,
+      "mrr@5": 0.896,
       "pass@5_by_category": {
         "colloquial": {
           "value": 0.857,
@@ -1704,7 +1703,7 @@
         "p_sign_test": 0.125
       },
       "mrr": {
-        "mean_diff": -0.095,
+        "mean_diff": -0.108,
         "p_randomization": 0.1239
       }
     },
@@ -1716,8 +1715,8 @@
         "p_sign_test": 0.125
       },
       "mrr": {
-        "mean_diff": -0.081,
-        "p_randomization": 0.2496
+        "mean_diff": -0.108,
+        "p_randomization": 0.1239
       }
     },
     "hybrid vs bm25": {
@@ -1728,8 +1727,8 @@
         "p_sign_test": 0.25
       },
       "mrr": {
-        "mean_diff": -0.008,
-        "p_randomization": 0.9598
+        "mean_diff": -0.032,
+        "p_randomization": 0.6176
       }
     }
   },

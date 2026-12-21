@@ -1,7 +1,7 @@
 {
   "meta": {
-    "run_at": "2026-12-21T12:43:04+00:00",
-    "git_commit": "adc7375183d53c94a7a60b950d83a9848aa27fc8-dirty",
+    "run_at": "2026-12-21T14:19:59+00:00",
+    "git_commit": "f410678e4e4b3f494e4376dab6699822ad07b1e3-dirty",
     "testset": "testset_dirty_rewritten.jsonl",
     "testset_sha256": "a5386712df744655e7f76061bf8da42af52e67f792190d8a3f66404dceeda91c",
     "n_cases": 43,
@@ -16,7 +16,6 @@
     },
     "params": {
       "K": 5,
-      "fetch_depth": 10,
       "channel_limit": 24,
       "rrf_k": 60.0,
       "threshold": 0.4,
@@ -40,25 +39,25 @@
         ]
       },
       "pass": {
-        "value": 0.703,
-        "k": 26,
+        "value": 0.811,
+        "k": 30,
         "n": 37,
         "ci95": [
-          0.542,
-          0.825
+          0.658,
+          0.905
         ]
       },
       "hit@1": {
-        "value": 0.676,
-        "k": 25,
+        "value": 0.811,
+        "k": 30,
         "n": 37,
         "ci95": [
-          0.515,
-          0.804
+          0.658,
+          0.905
         ]
       },
       "mean_recall@5": 0.851,
-      "mrr@10": 0.749,
+      "mrr@5": 0.838,
       "pass@5_by_category": {
         "colloquial": {
           "value": 0.714,
@@ -575,25 +574,25 @@
         ]
       },
       "pass": {
-        "value": 0.784,
-        "k": 29,
+        "value": 0.892,
+        "k": 33,
         "n": 37,
         "ci95": [
-          0.628,
-          0.886
+          0.753,
+          0.957
         ]
       },
       "hit@1": {
-        "value": 0.784,
-        "k": 29,
+        "value": 0.892,
+        "k": 33,
         "n": 37,
         "ci95": [
-          0.628,
-          0.886
+          0.753,
+          0.957
         ]
       },
       "mean_recall@5": 0.973,
-      "mrr@10": 0.87,
+      "mrr@5": 0.941,
       "pass@5_by_category": {
         "colloquial": {
           "value": 1.0,
@@ -1128,7 +1127,7 @@
         ]
       },
       "mean_recall@5": 0.973,
-      "mrr@10": 0.937,
+      "mrr@5": 0.937,
       "pass@5_by_category": {
         "colloquial": {
           "value": 1.0,
@@ -1663,7 +1662,7 @@
         ]
       },
       "mean_recall@5": 0.824,
-      "mrr@10": 0.743,
+      "mrr@5": 0.739,
       "pass@5_by_category": {
         "colloquial": {
           "value": 0.571,
@@ -1704,7 +1703,7 @@
         "p_sign_test": 0.125
       },
       "mrr": {
-        "mean_diff": -0.122,
+        "mean_diff": -0.104,
         "p_randomization": 0.0605
       }
     },
@@ -1716,8 +1715,8 @@
         "p_sign_test": 0.2188
       },
       "mrr": {
-        "mean_diff": -0.188,
-        "p_randomization": 0.0035
+        "mean_diff": -0.099,
+        "p_randomization": 0.0605
       }
     },
     "hybrid vs bm25": {
@@ -1728,8 +1727,8 @@
         "p_sign_test": 0.7266
       },
       "mrr": {
-        "mean_diff": 0.005,
-        "p_randomization": 0.9525
+        "mean_diff": 0.099,
+        "p_randomization": 0.2495
       }
     }
   },

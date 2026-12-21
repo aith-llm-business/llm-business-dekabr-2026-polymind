@@ -68,7 +68,7 @@ eval:
 
 .PHONY: eval-docker
 eval-docker:
-	$(COMPOSE) --profile eval run --rm eval
+	$(COMPOSE) --profile eval run --rm --build eval
 
 .PHONY: logs
 logs:
