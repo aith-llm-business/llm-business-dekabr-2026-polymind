@@ -88,14 +88,24 @@ class TestFuseRRF:
 
 
 class TestAssembleChunks:
-    def test_score_is_dense_cosine_not_rrf(self):
-        # Порядок гибридный (по RRF), score — dense-косинус: не обязан
-        # убывать вместе с порядком.
+    def test_rrf_selects_dense_orders(self):
+        # Отбор — гибридный: бета попала в выдачу лексикой (RRF-порядок
+        # alpha, beta, gamma), множество то же. Порядок показа — по
+        # dense-косинусу: score монотонен с позицией.
         dense = [_point("alpha", 0.4), _point("gamma", 0.7)]
         sparse = [_point("beta", 10.0)]
         chunks = assemble_chunks(fuse_rrf(dense, sparse, k=60), limit=3)
-        assert [c.chunk_id for c in chunks] == ["alpha", "beta", "gamma"]
-        assert [c.score for c in chunks] == [0.4, 0.0, 0.7]
+        assert [c.chunk_id for c in chunks] == ["gamma", "alpha", "beta"]
+        assert [c.score for c in chunks] == [0.7, 0.4, 0.0]
+
+    def test_bm25_noise_sinks_below_gold(self):
+        # Сценарий dirty-замера: BM25 поднял шум на первое место слияния,
+        # но у эталона выше dense-косинус — показ возвращает эталон наверх,
+        # шум не занимает верх контекста.
+        dense = [_point("gold", 0.647), _point("noise", 0.4)]
+        sparse = [_point("noise", 10.0)]
+        chunks = assemble_chunks(fuse_rrf(dense, sparse, k=60), limit=2)
+        assert [c.chunk_id for c in chunks] == ["gold", "noise"]
 
     def test_cuts_to_limit(self):
         dense = [_point(f"c{i:02d}", 0.5 - i * 0.01) for i in range(8)]
