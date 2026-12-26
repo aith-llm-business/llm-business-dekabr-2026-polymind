@@ -18,6 +18,7 @@ from agents.schemas import (
     CuratorOutput,
     EscalationPackage,
     IntentItem,
+    OperatorDecision,
     ResponseSection,
 )
 
@@ -339,6 +340,13 @@ def build_multi_intent_approval(lost: dict, subscriber: dict) -> list[DemoStep]:
         curator=[CuratorOutput(facts=[])],
     )
     resume = scenario_of(
+        # Решение принимает LLM-оператор (старший оператор, разделы 12, 14)
+        operator_senior=[
+            OperatorDecision(
+                decision="APPROVE",
+                comment="Утрата подтверждена перевозчиком, основания и суммы сходятся — подтверждаю.",
+            )
+        ],
         composer=[
             ComposedResponse(
                 mode="FINAL",
@@ -449,6 +457,13 @@ def build_refund_rejected(lost: dict) -> list[DemoStep]:
         curator=[CuratorOutput(facts=[])],
     )
     resume = scenario_of(
+        # Решение принимает LLM-оператор (старший оператор, разделы 12, 14)
+        operator_senior=[
+            OperatorDecision(
+                decision="REJECT",
+                comment="Возврат не подтверждён: нужны дополнительные проверки по заказу.",
+            )
+        ],
         composer=[
             ComposedResponse(
                 mode="FINAL",

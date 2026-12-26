@@ -171,6 +171,30 @@ class EscalationPackage(BaseModel):
     urgency: Literal["LOW", "MEDIUM", "HIGH"]
 
 
+# --- Оператор (разделы 12, 17) ---
+
+
+class OperationEdit(BaseModel):
+    """Правка одной операции в заявке: суммой можно только уменьшать."""
+
+    kind: str
+    target_id: str
+    amount: Decimal
+
+
+class OperatorDecision(BaseModel):
+    """Решение оператора по заявке на подтверждение (раздел 12).
+
+    Выход LLM-оператора: старший оператор читает заявку (операции, суммы,
+    основания) и возвращает решение; запись в approval_decisions делает код
+    драйвера, модель к таблицам доступа не имеет.
+    """
+
+    decision: Literal["APPROVE", "REJECT", "EDIT"]
+    edited_operations: list[OperationEdit] = Field(default_factory=list)
+    comment: str | None = None
+
+
 # --- Куратор (раздел 11) ---
 
 

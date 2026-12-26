@@ -14,7 +14,7 @@ import yaml
 
 from tools.policy import PolicyLimits
 
-# Имена ролей (раздел 14)
+# Имена ролей (раздел 14; операторы — раздел 12)
 ROLE_ROUTER = "router_classify"
 ROLE_SPECIALIST = "specialist"
 ROLE_COMPOSER = "composer"
@@ -22,6 +22,11 @@ ROLE_CURATOR = "curator"
 ROLE_ESCALATION = "escalation"
 ROLE_JUDGE = "judge"
 ROLE_EMBEDDING = "embedding"
+# Операторы (раздел 12): базовая роль оператора и старший оператор —
+# подтверждения сверхлимитных операций. Старшему назначается более сильная
+# модель, чем базовой роли.
+ROLE_OPERATOR = "operator"
+ROLE_OPERATOR_SENIOR = "operator_senior"
 
 
 @dataclass

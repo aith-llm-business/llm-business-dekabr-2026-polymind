@@ -23,6 +23,14 @@ models:
     model: stub-medium
   judge:
     model: stub-judge
+  # Операторы (раздел 12): в MVP все подтверждения сверхлимитные, решения
+  # принимает старший оператор — модель назначается сильнее, чем базовой
+  # роли оператора. В заглушечных прогонах решение LLM-оператора приходит
+  # из сценария (OperatorDecision в очереди operator_senior).
+  operator:
+    model: stub-medium
+  operator_senior:
+    model: stub-strong
   embedding:
     model: ai-forever/FRIDA
 
@@ -34,7 +42,8 @@ policy:
   approval_claim_minutes: 15
 
 # Пределы одновременных запросов при живых моделях (раздел 12, правило 5).
-# На заглушках не применяются; enforcement — при подключении LLM-API владельцем.
+# На заглушках не применяются; enforcement (семафор вокруг вызова модели и
+# Qdrant) добавляется при подключении LLM-API владельцем.
 limits:
   llm_concurrency: 8
   qdrant_concurrency: 8
