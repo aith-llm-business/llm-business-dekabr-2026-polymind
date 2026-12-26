@@ -18,6 +18,7 @@ from typing import Any
 
 from langchain.agents import create_agent
 from langchain.agents.middleware import (
+    AgentMiddleware,
     ModelCallLimitMiddleware,
     ToolErrorMiddleware,
     ToolRetryMiddleware,
@@ -49,6 +50,31 @@ _SPECIALIST_NODES = {
 }
 
 
+class ToolAuditMiddleware(AgentMiddleware):
+    """Общая обёртка вокруг вызова инструмента — одна на все инструменты
+    (раздел 13): проверяет, что вызов исполняется с контекстом специалиста
+    (владелец и тикет), и журналирует вызовы. Сам фильтр по владельцу —
+    внутри инструментов, в SQL (раздел 6: «в коде, не в промпте»); обёртка
+    гарантирует, что инструмент не исполнится вовсе, если контекста нет.
+    """
+
+    def wrap_tool_call(self, request: Any, handler: Any) -> Any:
+        self._audit(request)
+        return handler(request)
+
+    async def awrap_tool_call(self, request: Any, handler: Any) -> Any:
+        self._audit(request)
+        return await handler(request)
+
+    @staticmethod
+    def _audit(request: Any) -> None:
+        runtime = getattr(request, "runtime", None)
+        context = getattr(runtime, "context", None)
+        if not isinstance(context, SpecialistContext):
+            raise RuntimeError("Инструмент вызван без контекста специалиста: customer_id/ticket_id не установлены")
+        logger.debug("tool_call %s (ticket=%s)", request.tool_call.get("name"), context.ticket_id)
+
+
 def _tool_error_handler(exc: Exception, request: Any) -> str:
     """Сбой инструмента возвращается модели как ToolMessage со статусом
     error (раздел 13, ToolErrorMiddleware); специалист сообщит об этом в
@@ -60,8 +86,9 @@ def _tool_error_handler(exc: Exception, request: Any) -> str:
 
 
 # Критичный middleware первым (раздел 13): обёртки вкладываются, первый
-# охватывает остальные
+# охватывает остальные; аудит инструментов — сразу после лимита вызовов
 _TOOL_MIDDLEWARE_AFTER_LIMIT = (
+    ToolAuditMiddleware(),
     ToolRetryMiddleware(max_retries=1, on_failure="continue"),
     ToolErrorMiddleware(_tool_error_handler),
 )

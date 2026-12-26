@@ -71,11 +71,11 @@ def merge_plan(
     """
     notes: list[str] = []
     merged: dict[str, PlanItem] = {item_id: item.model_copy() for item_id, item in plan.items()}
-    used_ids = {f"p{n}" for n in range(1, len(merged) * 2 + 2)}
+    used_ids = set(merged.keys())
 
     def _next_id() -> str:
         n = 1
-        while f"p{n}" in used_ids or f"p{n}" in merged:
+        while f"p{n}" in used_ids:
             n += 1
         used_ids.add(f"p{n}")
         return f"p{n}"

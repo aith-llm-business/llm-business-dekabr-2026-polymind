@@ -52,7 +52,14 @@ def decide_interrupt(
             for op in operations
         ]
         decision = "EDIT"
-    store.decide_request(request_id, decision=decision, operator_id=STUB_OPERATOR_ID, edited_operations=edited)
+    store.decide_request(
+        request_id,
+        decision=decision,
+        operator_id=STUB_OPERATOR_ID,
+        edited_operations=edited,
+        # Сверхлимитные возвраты подтверждает старший оператор (раздел 12)
+        operator_role="senior_operator",
+    )
     return decision
 
 

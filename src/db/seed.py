@@ -5,6 +5,7 @@
 — файлы манифеста data/synth/manifest.json.
 """
 
+import hashlib
 import json
 from pathlib import Path
 
@@ -31,14 +32,32 @@ def default_db_path() -> Path:
     return ARTIFACTS_DIR / "synth.sqlite3"
 
 
+def _schema_fingerprint() -> str:
+    return hashlib.sha256(format_schema_sql().encode("utf-8")).hexdigest()
+
+
+def _fingerprint_matches(path: Path) -> bool:
+    """База актуальна, если её отпечаток схемы совпадает с текущим DDL."""
+    if not path.exists():
+        return False
+    conn = open_db(path, ensure_schema=False)
+    try:
+        conn.execute("CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT)")
+        row = conn.execute("SELECT value FROM schema_meta WHERE key = 'schema_fingerprint'").fetchone()
+        return row is not None and row["value"] == _schema_fingerprint()
+    finally:
+        conn.close()
+
+
 def build_synth_db(db_path: Path | None = None, *, force: bool = False) -> Path:
     """Создаёт SQLite из data/synth; возвращает путь к базе.
 
-    Повторный вызов без force не пересобирает существующую базу (данные
-    синтетики неизменяемы между регенерациями).
+    Повторный вызов без force не пересобирает существующую базу, если её
+    отпечаток схемы совпадает (данные синтетики неизменяемы между
+    регенерациями); при изменении DDL база перестраивается.
     """
     path = db_path or default_db_path()
-    if path.exists() and not force:
+    if not force and _fingerprint_matches(path):
         return path
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
@@ -57,5 +76,10 @@ def build_synth_db(db_path: Path | None = None, *, force: bool = False) -> Path:
             f"INSERT INTO {table} ({','.join(columns)}) VALUES ({placeholders})",
             [tuple(row[column] for column in columns) for row in rows],
         )
+    conn.execute("CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY, value TEXT)")
+    conn.execute(
+        "INSERT OR REPLACE INTO schema_meta (key, value) VALUES ('schema_fingerprint', ?)",
+        (_schema_fingerprint(),),
+    )
     conn.close()
     return path

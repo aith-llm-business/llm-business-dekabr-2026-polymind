@@ -31,6 +31,9 @@ PROMPT_PATH = Path(__file__).parent / "prompts" / "composer.md"
 
 _AMOUNT_RE = re.compile(r"(\d[\d\s]*)\s*(?:₽|руб)")
 _DATE_RE = re.compile(r"\d{1,2}[./]\d{1,2}(\.\d{2,4})?")
+# Обещания сроков и условий: если фраза не из client_points, у пункта должна
+# быть опора на правила базы знаний (policy_refs), иначе это обещание вне политики
+_PROMISE_RE = re.compile(r"(рабоч\w*\s+дн\w*|календарн\w*\s+дн\w*|в течение \w+|до \d+ \w+)", re.IGNORECASE)
 
 
 def _validate_response(state: TicketState, response: ComposedResponse) -> list[str]:
@@ -81,6 +84,17 @@ def _validate_response(state: TicketState, response: ComposedResponse) -> list[s
             if match.group(0) in known_texts:
                 continue
             remarks.append(f"дата {match.group(0)!r} в секции {section.plan_item_id} не из client_points")
+        # Нет обещаний вне политики: сверка с policy_refs (раздел 9)
+        report_for_item = actual.get(section.plan_item_id)
+        has_policy_refs = bool(report_for_item and report_for_item.policy_refs)
+        for match in _PROMISE_RE.finditer(section.text):
+            phrase = match.group(0)
+            if phrase.lower() in known_texts.lower() or has_policy_refs:
+                continue
+            remarks.append(
+                f"обещание срока/условия {phrase!r} в секции {section.plan_item_id}"
+                " не из client_points и без policy_refs"
+            )
 
     # QUESTION: вопросы специалистов должны дойти до клиента
     if mode == "QUESTION":

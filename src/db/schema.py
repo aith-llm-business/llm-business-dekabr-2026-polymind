@@ -153,6 +153,9 @@ CREATE TABLE IF NOT EXISTS approval_decisions (
     decision          TEXT NOT NULL,        -- APPROVE|REJECT|EDIT
     edited_operations TEXT,                 -- JSON правки (при EDIT), иначе NULL
     operator_id       TEXT NOT NULL,
+    -- Роля фиксируются сейчас (раздел 12: подтверждения сверхлимитных —
+    -- «старший оператор»); проверка роли входит в MVP вместе с аутентификацией
+    operator_role     TEXT NOT NULL DEFAULT 'operator',
     created_at        TEXT NOT NULL
 );
 
@@ -185,16 +188,37 @@ CREATE TABLE IF NOT EXISTS ticket_outcomes (
     created_at   TEXT NOT NULL
 );
 
--- Представление intent_mix: поток по интентам и доля передач человеку
--- (ESCALATED или WAITING_APPROVAL) — условие честности среза, раздел 16.
+-- Представление intent_mix (раздел 16): группирует router_calls и
+-- ticket_outcomes по интентам — состав потока, доля передач человеку
+-- (ESCALATED или WAITING_APPROVAL), число вызовов классификации и доля
+-- невалидных выходов (для честности среза).
 CREATE VIEW IF NOT EXISTS intent_mix AS
-SELECT je.value                                              AS intent,
-       COUNT(DISTINCT outcome.ticket_id)                     AS tickets,
-       SUM(CASE WHEN outcome.outcome IN ('ESCALATED', 'WAITING_APPROVAL')
-                THEN 1 ELSE 0 END)                           AS to_human
-FROM ticket_outcomes outcome,
-     json_each(outcome.intents) AS je
-GROUP BY je.value;
+SELECT intent,
+       SUM(tickets)          AS tickets,
+       SUM(to_human)         AS to_human,
+       SUM(classify_calls)   AS classify_calls,
+       SUM(invalid_classify) AS invalid_classify
+FROM (
+    SELECT je.value                                        AS intent,
+           COUNT(DISTINCT outcome.ticket_id)               AS tickets,
+           SUM(CASE WHEN outcome.outcome IN ('ESCALATED', 'WAITING_APPROVAL')
+                    THEN 1 ELSE 0 END)                     AS to_human,
+           0                                               AS classify_calls,
+           0                                               AS invalid_classify
+    FROM ticket_outcomes outcome,
+         json_each(outcome.intents) AS je
+    GROUP BY je.value
+    UNION ALL
+    SELECT json_extract(je.value, '$.intent')              AS intent,
+           0                                               AS tickets,
+           0                                               AS to_human,
+           COUNT(*)                                        AS classify_calls,
+           SUM(CASE WHEN rc.valid = 0 THEN 1 ELSE 0 END)   AS invalid_classify
+    FROM router_calls rc,
+         json_each(rc.output, '$.classification.intents') AS je
+    GROUP BY 1
+)
+GROUP BY intent;
 """
 
 INDEX_SQL = """

@@ -33,6 +33,12 @@ policy:
   # Срок claim заявки оператором, минут (раздел 12)
   approval_claim_minutes: 15
 
+# Пределы одновременных запросов при живых моделях (раздел 12, правило 5).
+# На заглушках не применяются; enforcement — при подключении LLM-API владельцем.
+limits:
+  llm_concurrency: 8
+  qdrant_concurrency: 8
+
 budgets:
   specialist_model_calls: 6
   specialist_retries: 1

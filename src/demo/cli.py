@@ -50,6 +50,7 @@ async def _run_scenario(name: str, scenario: DemoScenario, store: Store) -> Demo
                         policy=steps[index - 1].operator_policy or "approve_all",
                         scenario=step.scenario,
                     )
+                    result.answers.extend(current.responses)
                     continue
                 result.answers.extend(current.responses)
             assert current is not None

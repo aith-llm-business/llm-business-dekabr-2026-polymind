@@ -17,7 +17,7 @@ from langchain_core.runnables import RunnableConfig, RunnableLambda
 
 from agents.config import ROLE_ROUTER, load_config
 from agents.llm import structured_runner
-from agents.plan import build_plan, merge_plan
+from agents.plan import build_plan, latest_reports, merge_plan
 from agents.runtime import get_store, logger, message_tokens
 from agents.schemas import Classification, ClassifyOutput, Counters, IntentItem
 from agents.state import TicketState
@@ -138,7 +138,9 @@ async def router(state: TicketState, config: RunnableConfig | None = None) -> di
     classification = output
     plan = state.get("plan") or {}
     if plan:
-        plan, _notes = merge_plan(plan, classification, {})
+        # Правилу «интент исчез, но действие уже выполнено» нужны отчёты:
+        # без них исполненные пункты ошибочно помечались бы WITHDRAWN
+        plan, _notes = merge_plan(plan, classification, latest_reports(state.get("reports") or []))
     else:
         plan = build_plan(classification)
 

@@ -89,11 +89,13 @@ class MemoryClient:
         try:
             from qdrant_client.models import PointStruct
 
+            from db.store import now_iso
             from retrieval.embedder import EmbedderClient
             from retrieval.qdrant_store import get_client
 
             texts = [fact.text for fact in facts]
             vectors = EmbedderClient(base_url=self.embedder_url).get_embeddings(texts, "search_document")
+            created_at = now_iso()
             points = [
                 PointStruct(
                     id=str(uuid.uuid5(MEMORY_NAMESPACE, f"{customer_id}:{ticket_id}:{index}")),
@@ -103,6 +105,7 @@ class MemoryClient:
                         "source_ticket_id": ticket_id,
                         "text": fact.text,
                         "category": fact.category,
+                        "created_at": created_at,
                     },
                 )
                 for index, (fact, vector) in enumerate(zip(facts, vectors, strict=True))
@@ -162,6 +165,41 @@ class MemoryClient:
         except Exception as exc:  # noqa: BLE001
             logger.warning("Не удалось записать сводку в память: %s", exc)
             return False
+
+    def prune_customer_facts(self, customer_id: str, *, keep: int = 20) -> int:
+        """Оставляет не более keep последних фактов клиента (раздел 11:
+        «не более N последних фактов, устаревшие удаляются скриптом»).
+        Возвращает число удалённых точек; сбой возвращает 0 (мягкая деградация).
+        """
+        try:
+            from qdrant_client.models import FieldCondition, Filter, MatchValue
+
+            from retrieval.qdrant_store import get_client
+
+            client = get_client(url=self.qdrant_url)
+            try:
+                if not client.collection_exists(FACTS_COLLECTION):
+                    return 0
+                hits = client.scroll(
+                    collection_name=FACTS_COLLECTION,
+                    scroll_filter=Filter(must=[FieldCondition(key="customer_id", match=MatchValue(value=customer_id))]),
+                    limit=1000,
+                    with_payload=True,
+                )[0]
+                ordered = sorted(
+                    hits,
+                    key=lambda point: str((point.payload or {}).get("created_at", "")),
+                    reverse=True,
+                )
+                stale_ids = [str(point.id) for point in ordered[keep:]]
+                if stale_ids:
+                    client.delete(collection_name=FACTS_COLLECTION, points=stale_ids)
+                return len(stale_ids)
+            finally:
+                client.close()
+        except Exception as exc:  # noqa: BLE001 — очистка не влияет на тикеты
+            logger.warning("Очистка фактов не удалась: %s", exc)
+            return 0
 
     def _ensure_collection(self, client: Any, collection: str, dim: int) -> None:
         """Создаёт коллекцию, если её нет; размерность — по факту эмбеддинга."""

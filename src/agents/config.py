@@ -44,10 +44,20 @@ class Budgets:
 
 
 @dataclass
+class Limits:
+    """Пределы одновременных запросов (раздел 12, правило 5); применяются
+    при живых моделях, на заглушках не используются."""
+
+    llm_concurrency: int = 8
+    qdrant_concurrency: int = 8
+
+
+@dataclass
 class AppConfig:
     models: dict[str, ModelSpec] = field(default_factory=dict)
     policy: PolicyLimits = field(default_factory=PolicyLimits)
     budgets: Budgets = field(default_factory=Budgets)
+    limits: Limits = field(default_factory=Limits)
 
     def model_spec(self, role: str) -> ModelSpec:
         if role not in self.models:
@@ -85,7 +95,12 @@ def load_config(path: str | Path | None = None) -> AppConfig:
         ask_client_rounds=int(budgets_raw.get("ask_client_rounds", 2)),
         recursion_limit=int(budgets_raw.get("recursion_limit", 120)),
     )
-    return AppConfig(models=models, policy=policy, budgets=budgets)
+    limits_raw = raw.get("limits", {})
+    limits = Limits(
+        llm_concurrency=int(limits_raw.get("llm_concurrency", 8)),
+        qdrant_concurrency=int(limits_raw.get("qdrant_concurrency", 8)),
+    )
+    return AppConfig(models=models, policy=policy, budgets=budgets, limits=limits)
 
 
 def llm_api_credentials() -> tuple[str | None, str | None]:

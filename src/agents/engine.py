@@ -11,6 +11,7 @@
 """
 
 import asyncio
+import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -53,6 +54,7 @@ class SupportEngine:
         self._saver_cm = None
         self._busy: set[str] = set()
         self._lock = asyncio.Lock()
+        self._started_at: dict[str, float] = {}  # тикет → monotonic начала первого запуска
         self.cfg = load_config()
 
     async def __aenter__(self) -> "SupportEngine":
@@ -100,6 +102,7 @@ class SupportEngine:
     ) -> RunResult:
         """Новый тикет: отдельная ветка чекпойнтера, запуск с intake."""
         ticket_id = ticket_id or f"t-{uuid.uuid4().hex[:8]}"
+        self._started_at.setdefault(ticket_id, time.monotonic())
         config = self._run_config(ticket_id, scenario)
         state = self._initial_state(ticket_id, customer_id, text)
         result = await self._invoke(ticket_id, state, config, scenario)
@@ -184,11 +187,22 @@ class SupportEngine:
             intents = self._intents_of(values.get("classification"))
         except Exception:  # noqa: BLE001 — журнал исхода не должен валить движок
             intents = []
+        # Метрики §17: число вызовов и токены — из журнала (router_calls +
+        # specialist_reports), время — от первого запуска тикета до исхода.
+        model_calls, total_tokens = self.store.ticket_llm_stats(ticket_id)
+        started = self._started_at.get(ticket_id)
+        duration_ms = (time.monotonic() - started) * 1000 if started is not None else None
+        if status in ("RESOLVED", "ESCALATED"):
+            # Терминальный исход: жизненный цикл тикета замерен
+            self._started_at.pop(ticket_id, None)
         self.store.record_outcome(
             ticket_id=ticket_id,
             customer_id=values.get("customer_id"),
             outcome=str(status),
             intents=intents,
+            model_calls=model_calls,
+            total_tokens=total_tokens,
+            duration_ms=duration_ms,
         )
 
     def _intents_of(self, classification: Any) -> list[str]:

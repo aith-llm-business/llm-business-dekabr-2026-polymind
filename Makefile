@@ -25,6 +25,7 @@ help:
 	@echo "make synth          — регенерация синтетики data/synth с фиксированным seed"
 	@echo "make demo SCENARIO=… — демо-сценарии мультиагентной системы на заглушках"
 	@echo "make eval-agents    — прогон механики сценариев §21 и демо на заглушках"
+	@echo "make memory-prune KEEP=20 — очистка долгосрочной памяти (не более N фактов на клиента)"
 	@echo "make logs / ps      — логи и статус compose-сервисов"
 	@echo "make down           — остановить сервисы"
 	@echo "make test / lint    — pytest / ruff"
@@ -115,3 +116,12 @@ endif
 .PHONY: eval-agents
 eval-agents:
 	uv run $(ENV_FILE) python eval/agents/run_scenarios.py
+
+.PHONY: memory-prune
+ifdef KEEP
+memory-prune:
+	uv run $(ENV_FILE) python -m memory.prune --keep $(KEEP)
+else
+memory-prune:
+	uv run $(ENV_FILE) python -m memory.prune
+endif

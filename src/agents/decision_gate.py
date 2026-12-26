@@ -107,6 +107,12 @@ def decide(state: TicketState) -> dict:
     plan = apply_report_statuses(plan, reports)
     actual = latest_reports(reports)
 
+    # Пункты денежной волны этого захода: у них неденежный статус уже
+    # терминальный (основание готовил ORDERS), но сбой биллинга обязан дойти
+    # до правил, иначе денежная волна перезапускается бесконечно.
+    for item in plan.values():
+        if item.wave == wave_index and money_part_pending(item, actual.get(item.id)):
+            in_flight_ids.add(item.id)
     in_flight = [plan[item_id] for item_id in sorted(in_flight_ids)]
 
     def step(action: str, mode: str | None, reason: str, **extra: object) -> dict:

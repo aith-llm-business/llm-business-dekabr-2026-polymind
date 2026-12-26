@@ -15,7 +15,7 @@ from langchain_core.runnables import RunnableConfig
 from langgraph.types import interrupt
 
 from agents.plan import latest_reports
-from agents.runtime import get_store
+from agents.runtime import get_store, logger
 from agents.schemas import ActionRecord, ClientPoint, PlanItem, SpecialistReport
 from agents.state import TicketState
 from tools.money import (
@@ -301,7 +301,16 @@ async def money_execute(state: TicketState, config: RunnableConfig | None = None
 
     decisions = store.get_decisions(request["request_id"])
     decision_row = decisions[-1] if decisions else None
-    decision = decision_row["decision"] if decision_row else "APPROVE"
+    decision = decision_row["decision"] if decision_row else None
+    # Гарантия раздела 8: сверхлимитная операция не исполняется без записи
+    # решения человека в approval_decisions. Заявка в статусе APPROVED без
+    # строки решения — нарушение инварианта: операции не исполняются.
+    enforce_no_execution = request["status"] == "APPROVED" and decision is None
+    if enforce_no_execution:
+        logger.error(
+            "Заявка %s в статусе APPROVED без записи решения оператора — исполнение заблокировано",
+            request["request_id"],
+        )
     requested: list[dict] = _json.loads(request["operations"])
     edited: dict[str, Decimal] | None = None
     if decision == "EDIT" and decision_row is not None and decision_row["edited_operations"]:
@@ -311,7 +320,7 @@ async def money_execute(state: TicketState, config: RunnableConfig | None = None
         }
 
     results: list[dict] = []
-    if request["status"] == "APPROVED":
+    if request["status"] == "APPROVED" and not enforce_no_execution:
         ops = []
         for op in requested:
             amount = None
@@ -347,16 +356,31 @@ async def money_execute(state: TicketState, config: RunnableConfig | None = None
             continue
         new_actions: list[ActionRecord] = []
         points: list[ClientPoint] = []
-        rejected_here = False
+        item_unresolved = False  # отклонено или нечего возвращать — пункт PARTIAL
         for action in report.actions:
             if action.status != "AWAITING_APPROVAL":
                 new_actions.append(action)
                 continue
             key = f"{action.kind}:{action.target_id}"
             result = results_by_key.get(key)
+            if enforce_no_execution:
+                new_actions.append(action.model_copy(update={"status": "SKIPPED"}))
+                item_unresolved = True
+                store.update_money_operation_status(
+                    _row_op_id(store, state["ticket_id"], action),
+                    "SKIPPED",
+                    "NO_OPERATOR_DECISION",
+                )
+                points.append(
+                    ClientPoint(
+                        text=f"Операция {action.kind} не исполнена: нет записанного решения оператора",
+                        source="money_contour",
+                    )
+                )
+                continue
             if request["status"] == "REJECTED" or result is None:
                 new_actions.append(action.model_copy(update={"status": "REJECTED_BY_OPERATOR"}))
-                rejected_here = True
+                item_unresolved = True
                 # Строка операции в money_operations — аудит (раздел 16)
                 store.update_money_operation_status(
                     _row_op_id(store, state["ticket_id"], action),
@@ -383,6 +407,7 @@ async def money_execute(state: TicketState, config: RunnableConfig | None = None
                         )
                     )
                 elif result["status"] == "SKIPPED":
+                    item_unresolved = True
                     store.update_money_operation_status(
                         _row_op_id(store, state["ticket_id"], action),
                         "SKIPPED",
@@ -394,10 +419,10 @@ async def money_execute(state: TicketState, config: RunnableConfig | None = None
                             source="money_contour",
                         )
                     )
-        new_report = _copy_with_actions(report, new_actions, "PARTIAL" if rejected_here else "RESOLVED")
+        new_report = _copy_with_actions(report, new_actions, "PARTIAL" if item_unresolved else "RESOLVED")
         new_report = new_report.model_copy(update={"client_points": list(new_report.client_points) + points})
         updated_reports.append(new_report)
-        if rejected_here:
+        if item_unresolved:
             rejected_items.add(item_id)
             item = plan[item_id].model_copy(update={"status": "PARTIAL"})
             plan[item_id] = item

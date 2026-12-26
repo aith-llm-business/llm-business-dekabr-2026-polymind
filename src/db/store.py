@@ -261,6 +261,30 @@ class Store:
             ),
         )
 
+    def ticket_llm_stats(self, ticket_id: str) -> tuple[int, int]:
+        """Число вызовов модели и сумма токенов тикета по журналу (§16, §17).
+
+        Источники — router_calls и specialist_reports; вызовы composer/
+        escalation/curator отдельных таблиц не имеют и в подсчёт пока не
+        входят (расширение журнала — согласование с командой).
+        """
+        row = self.conn.execute(
+            "SELECT"
+            " (SELECT COUNT(*) FROM router_calls WHERE ticket_id = ?)"
+            " + (SELECT COUNT(*) FROM specialist_reports WHERE ticket_id = ?) AS calls",
+            (ticket_id, ticket_id),
+        ).fetchone()
+        calls = int(row["calls"])
+        tokens_row = self.conn.execute(
+            "SELECT"
+            " COALESCE((SELECT SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0))"
+            "   FROM router_calls WHERE ticket_id = :t), 0)"
+            " + COALESCE((SELECT SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0))"
+            "   FROM specialist_reports WHERE ticket_id = :t), 0) AS tokens",
+            {"t": ticket_id},
+        ).fetchone()
+        return calls, int(tokens_row["tokens"])
+
     def get_outcomes(self, ticket_id: str) -> list[dict[str, Any]]:
         rows = self.conn.execute(
             "SELECT * FROM ticket_outcomes WHERE ticket_id = ? ORDER BY outcome_id", (ticket_id,)
@@ -374,10 +398,13 @@ class Store:
         decision: str,
         operator_id: str,
         edited_operations: list[dict[str, Any]] | None = None,
+        operator_role: str = "operator",
     ) -> None:
         """Решение оператора: запись в approval_decisions (аудит, раздел 12)
         и перевод заявки в APPROVED/REJECTED. Возобновляет тикет только
-        владелец claim — проверяет вызывающий код (движок)."""
+        владелец claim — проверяет вызывающий код (движок). Подтверждения
+        сверхлимитных операций — роль «старший оператор» (senior_operator);
+        проверка роли против оператора — с аутентификацией, вне MVP."""
         with immediate_transaction(self.conn):
             row = self.conn.execute(
                 "SELECT status, claimed_by, created_at FROM approval_requests WHERE request_id = ?",
@@ -386,8 +413,9 @@ class Store:
             if row is None:
                 raise ValueError(f"Заявка {request_id} не найдена")
             self.conn.execute(
-                "INSERT INTO approval_decisions (request_id, decision, edited_operations, operator_id, created_at)"
-                " VALUES (?, ?, ?, ?, ?)",
+                "INSERT INTO approval_decisions (request_id, decision, edited_operations, operator_id,"
+                " operator_role, created_at)"
+                " VALUES (?, ?, ?, ?, ?, ?)",
                 (
                     request_id,
                     decision,
@@ -395,6 +423,7 @@ class Store:
                     if edited_operations is not None
                     else None,
                     operator_id,
+                    operator_role,
                     now_iso(),
                 ),
             )
