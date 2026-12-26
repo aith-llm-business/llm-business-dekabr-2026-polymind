@@ -9,6 +9,7 @@ import logging
 from contextvars import ContextVar
 from typing import Any
 
+from agents.config import AppConfig
 from db.store import Store
 
 logger = logging.getLogger("agents")
@@ -47,3 +48,39 @@ def message_tokens(raw: Any) -> tuple[int | None, int | None]:
         int(input_tokens) if input_tokens is not None else None,
         int(output_tokens) if output_tokens is not None else None,
     )
+
+
+def log_llm_call(
+    ticket_id: str,
+    *,
+    node: str,
+    role: str,
+    cfg: AppConfig,
+    valid: bool,
+    latency_ms: float | None = None,
+    raw: Any = None,
+    error: str | None = None,
+    input_tokens: int | None = None,
+    output_tokens: int | None = None,
+) -> None:
+    """Строка журнала llm_calls: единый учёт вызовов LLM всех узлов (§16).
+
+    Токены берутся из raw (usage_metadata), если не переданы явно; сбой
+    записи журнал не должен валить тикет — предупреждение и продолжение.
+    """
+    if raw is not None and input_tokens is None and output_tokens is None:
+        input_tokens, output_tokens = message_tokens(raw)
+    try:
+        get_store().log_llm_call(
+            ticket_id=ticket_id,
+            node=node,
+            role=role,
+            model=cfg.model_spec(role).model,
+            valid=valid,
+            latency_ms=latency_ms,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            error=error,
+        )
+    except Exception as exc:  # noqa: BLE001 — журнал не ломает обработку тикета
+        logger.warning("llm_calls: запись не удалась (%s)", exc)

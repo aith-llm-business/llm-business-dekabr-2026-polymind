@@ -261,33 +261,64 @@ class Store:
             ),
         )
 
-    def ticket_llm_stats(self, ticket_id: str) -> tuple[int, int]:
-        """Число вызовов модели и сумма токенов тикета по журналу (§16, §17).
+    def log_llm_call(
+        self,
+        *,
+        ticket_id: str,
+        node: str,
+        role: str,
+        model: str,
+        valid: bool,
+        latency_ms: float | None = None,
+        input_tokens: int | None = None,
+        output_tokens: int | None = None,
+        error: str | None = None,
+    ) -> None:
+        """Строка в llm_calls — сквозной журнал вызовов LLM всех узлов (§16)."""
+        self.conn.execute(
+            "INSERT INTO llm_calls (ticket_id, node, role, model, valid, latency_ms,"
+            " input_tokens, output_tokens, error, created_at)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                ticket_id,
+                node,
+                role,
+                model,
+                int(valid),
+                latency_ms,
+                input_tokens,
+                output_tokens,
+                error,
+                now_iso(),
+            ),
+        )
 
-        Источники — router_calls и specialist_reports; вызовы composer/
-        escalation/curator отдельных таблиц не имеют и в подсчёт пока не
-        входят (расширение журнала — согласование с командой).
+    def ticket_llm_stats(self, ticket_id: str) -> tuple[int, int]:
+        """Число вызовов модели и сумма токенов тикета по журналу llm_calls
+        (§16, §17).
+
+        Журнал покрывает все узлы с LLM: router, специалистов, composer,
+        escalation, curator и LLM-оператора; предметные журналы (router_calls,
+        specialist_reports) остаются источниками деталей по своим событиям.
         """
         row = self.conn.execute(
-            "SELECT"
-            " (SELECT COUNT(*) FROM router_calls WHERE ticket_id = ?)"
-            " + (SELECT COUNT(*) FROM specialist_reports WHERE ticket_id = ?) AS calls",
-            (ticket_id, ticket_id),
+            "SELECT COUNT(*) AS calls,"
+            " COALESCE(SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0)), 0) AS tokens"
+            " FROM llm_calls WHERE ticket_id = ?",
+            (ticket_id,),
         ).fetchone()
-        calls = int(row["calls"])
-        tokens_row = self.conn.execute(
-            "SELECT"
-            " COALESCE((SELECT SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0))"
-            "   FROM router_calls WHERE ticket_id = :t), 0)"
-            " + COALESCE((SELECT SUM(COALESCE(input_tokens, 0) + COALESCE(output_tokens, 0))"
-            "   FROM specialist_reports WHERE ticket_id = :t), 0) AS tokens",
-            {"t": ticket_id},
-        ).fetchone()
-        return calls, int(tokens_row["tokens"])
+        return int(row["calls"]), int(row["tokens"])
 
     def get_outcomes(self, ticket_id: str) -> list[dict[str, Any]]:
         rows = self.conn.execute(
             "SELECT * FROM ticket_outcomes WHERE ticket_id = ? ORDER BY outcome_id", (ticket_id,)
+        ).fetchall()
+        return [dict(row) for row in rows]
+
+    def get_llm_calls(self, ticket_id: str) -> list[dict[str, Any]]:
+        """Журнал llm_calls тикета: единый учёт вызовов LLM всех узлов."""
+        rows = self.conn.execute(
+            "SELECT * FROM llm_calls WHERE ticket_id = ? ORDER BY call_id", (ticket_id,)
         ).fetchall()
         return [dict(row) for row in rows]
 

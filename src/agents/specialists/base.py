@@ -29,7 +29,7 @@ from langchain_core.runnables import RunnableConfig
 from agents.config import ROLE_SPECIALIST, load_config
 from agents.llm import STUB_ROLE_KEY, build_chat_model
 from agents.plan import latest_reports, money_part_pending
-from agents.runtime import get_store, logger
+from agents.runtime import get_store, log_llm_call, logger
 from agents.schemas import PlanItem, SpecialistReport, SpecialistResult
 from agents.state import TicketState
 from tools.orders import SpecialistContext
@@ -270,6 +270,26 @@ async def run_specialist(
         reports = [failed_report(item) for item in assignments]
     else:
         reports = normalize_reports(structured, assignments)
+
+    # Сквозной журнал llm_calls (раздел 16): одна строка на прогон агента;
+    # токены — сумма usage_metadata по сообщениям агентного цикла.
+    tokens_in = tokens_out = 0
+    has_tokens = any(getattr(message, "usage_metadata", None) for message in messages)
+    for message in messages:
+        usage = getattr(message, "usage_metadata", None) or {}
+        tokens_in += int(usage.get("input_tokens") or 0)
+        tokens_out += int(usage.get("output_tokens") or 0)
+    log_llm_call(
+        state["ticket_id"],
+        node=f"specialist:{name}",
+        role=ROLE_SPECIALIST,
+        cfg=cfg,
+        valid=structured is not None,
+        latency_ms=latency_ms,
+        input_tokens=tokens_in if has_tokens else None,
+        output_tokens=tokens_out if has_tokens else None,
+        error=None if structured is not None else "структурированный отчёт не получен",
+    )
 
     for report in reports:
         store.log_specialist_report(

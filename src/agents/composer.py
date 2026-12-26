@@ -9,6 +9,7 @@ client_points, собранный кодом. Клиент всегда полу
 """
 
 import re
+import time
 from decimal import Decimal
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from langchain_core.runnables import RunnableConfig
 from agents.config import ROLE_COMPOSER, load_config
 from agents.llm import structured_runner
 from agents.plan import latest_reports
-from agents.runtime import logger, message_tokens
+from agents.runtime import log_llm_call, logger, message_tokens
 from agents.schemas import (
     ClassifyOutput,
     ComposedResponse,
@@ -176,15 +177,44 @@ async def composer(state: TicketState, config: RunnableConfig | None = None) -> 
     cfg = load_config()
 
     async def attempt(remarks: list[str]) -> tuple[ComposedResponse | None, int | None, int | None]:
+        started = time.monotonic()
         runner = structured_runner(ROLE_COMPOSER, ComposedResponse, cfg, config)
         try:
             raw = await runner.ainvoke({"messages": _build_prompt(state, mode, remarks)}, config=config)
             parsed = raw.get("parsed")
             if isinstance(parsed, ComposedResponse):
                 input_tokens, output_tokens = message_tokens(raw.get("raw"))
+                log_llm_call(
+                    state["ticket_id"],
+                    node="composer",
+                    role=ROLE_COMPOSER,
+                    cfg=cfg,
+                    valid=True,
+                    latency_ms=(time.monotonic() - started) * 1000,
+                    input_tokens=input_tokens,
+                    output_tokens=output_tokens,
+                )
                 return parsed, input_tokens, output_tokens
+            log_llm_call(
+                state["ticket_id"],
+                node="composer",
+                role=ROLE_COMPOSER,
+                cfg=cfg,
+                valid=False,
+                latency_ms=(time.monotonic() - started) * 1000,
+                error="выход композера не распознан",
+            )
         except Exception as exc:  # noqa: BLE001 — повтор по разделу 9
             logger.warning("Композер: попытка не удалась: %s", exc)
+            log_llm_call(
+                state["ticket_id"],
+                node="composer",
+                role=ROLE_COMPOSER,
+                cfg=cfg,
+                valid=False,
+                latency_ms=(time.monotonic() - started) * 1000,
+                error=str(exc)[:200],
+            )
         return None, None, None
 
     response, _tokens_in, _tokens_out = await attempt([])

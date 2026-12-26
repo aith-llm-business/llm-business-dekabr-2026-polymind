@@ -18,7 +18,7 @@ from langchain_core.runnables import RunnableConfig, RunnableLambda
 from agents.config import ROLE_ROUTER, load_config
 from agents.llm import structured_runner
 from agents.plan import build_plan, latest_reports, merge_plan
-from agents.runtime import get_store, logger, message_tokens
+from agents.runtime import get_store, log_llm_call, logger, message_tokens
 from agents.schemas import Classification, ClassifyOutput, Counters, IntentItem
 from agents.state import TicketState
 
@@ -104,6 +104,19 @@ async def router(state: TicketState, config: RunnableConfig | None = None) -> di
         logger.warning("Классификация не удалась (%s) — маршрут ESCALATE", exc)
 
     latency_ms = (time.monotonic() - started) * 1000
+    # Сквозной журнал вызовов LLM (llm_calls, раздел 16): деталями события
+    # остаётся router_calls — здесь фиксируются вызов, валидность и токены.
+    log_llm_call(
+        state["ticket_id"],
+        node="router",
+        role=ROLE_ROUTER,
+        cfg=cfg,
+        valid=valid,
+        latency_ms=latency_ms,
+        input_tokens=input_tokens,
+        output_tokens=output_tokens,
+        error=None if valid else "выход классификации не прошёл валидацию",
+    )
 
     counters = counters.model_copy()
     counters.classified_messages += len(new_messages)

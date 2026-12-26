@@ -19,7 +19,7 @@ from langchain_core.runnables import RunnableConfig
 from agents.config import ROLE_ESCALATION, load_config
 from agents.llm import structured_runner
 from agents.plan import latest_reports
-from agents.runtime import get_store, logger
+from agents.runtime import get_store, log_llm_call, logger
 from agents.schemas import EscalationPackage
 from agents.state import TicketState
 
@@ -106,6 +106,8 @@ async def escalation(state: TicketState, config: RunnableConfig | None = None) -
 
     started = time.monotonic()
     package: EscalationPackage | None = None
+    raw: dict | None = None
+    error: str | None = None
     try:
         runner = structured_runner(ROLE_ESCALATION, EscalationPackage, cfg, config)
         raw = await runner.ainvoke(
@@ -120,8 +122,21 @@ async def escalation(state: TicketState, config: RunnableConfig | None = None) -
         candidate = raw.get("parsed")
         if isinstance(candidate, EscalationPackage):
             package = candidate
+        else:
+            error = "выход эскалации не распознан"
     except Exception as exc:  # noqa: BLE001 — сбой узла не должен терять тикет
+        error = str(exc)[:200]
         logger.warning("Эскалация: выход модели не получен (%s) — шаблонный пакет", exc)
+    log_llm_call(
+        state["ticket_id"],
+        node="escalation",
+        role=ROLE_ESCALATION,
+        cfg=cfg,
+        valid=package is not None,
+        latency_ms=(time.monotonic() - started) * 1000,
+        raw=raw.get("raw") if isinstance(raw, dict) and package is not None else None,
+        error=error,
+    )
 
     if package is None:
         package = EscalationPackage(
@@ -143,5 +158,4 @@ async def escalation(state: TicketState, config: RunnableConfig | None = None) -
         reason=reason,
         urgency=urgency,
     )
-    _ = time.monotonic() - started
     return {"escalation": package, "status": "ESCALATED"}

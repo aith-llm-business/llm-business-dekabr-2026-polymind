@@ -3,9 +3,10 @@
 Две группы:
 - доменные данные (синтетика, data/synth): customers, orders, order_items,
   deliveries, payment_lines, subscriptions, delivery_claims;
-- журнал и очереди (раздел 16): router_calls, specialist_reports,
-  money_operations, approval_requests, approval_decisions, escalations,
-  ticket_inbox, ticket_outcomes, представление intent_mix.
+- журнал и очереди (раздел 16): router_calls, specialist_reports, llm_calls
+  (сквозной журнал вызовов LLM всех узлов), money_operations,
+  approval_requests, approval_decisions, escalations, ticket_inbox,
+  ticket_outcomes, представление intent_mix.
 
 Схема идемпотентна: CREATE IF NOT EXISTS, применяется при каждом открытии БД.
 """
@@ -176,6 +177,24 @@ CREATE TABLE IF NOT EXISTS ticket_inbox (
     consumed    INTEGER NOT NULL DEFAULT 0
 );
 
+-- Единый журнал вызовов LLM всех узлов: router, специалисты, composer,
+-- escalation, curator и LLM-оператор. Предметные журналы (router_calls,
+-- specialist_reports) остаются как есть — эта таблица даёт сквозные метрики
+-- §17 (число вызовов и токены по узлам) без исключений.
+CREATE TABLE IF NOT EXISTS llm_calls (
+    call_id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    ticket_id     TEXT NOT NULL,
+    node          TEXT NOT NULL,        -- router|specialist:NAME|composer|escalation|curator|operator_senior
+    role          TEXT NOT NULL,        -- роль из config/models.yaml
+    model         TEXT NOT NULL,        -- имя модели (заглушка или реальная)
+    valid         INTEGER NOT NULL,     -- 1 — структурированный выход распознан
+    latency_ms    REAL,
+    input_tokens  INTEGER,
+    output_tokens INTEGER,
+    error         TEXT,
+    created_at    TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS ticket_outcomes (
     outcome_id   INTEGER PRIMARY KEY AUTOINCREMENT,
     ticket_id    TEXT NOT NULL,
@@ -228,6 +247,7 @@ CREATE INDEX IF NOT EXISTS idx_requests_ticket  ON approval_requests(ticket_id);
 CREATE INDEX IF NOT EXISTS idx_decisions_request ON approval_decisions(request_id);
 CREATE INDEX IF NOT EXISTS idx_inbox_ticket     ON ticket_inbox(ticket_id, consumed);
 CREATE INDEX IF NOT EXISTS idx_outcomes_ticket  ON ticket_outcomes(ticket_id);
+CREATE INDEX IF NOT EXISTS idx_llm_calls_ticket ON llm_calls(ticket_id);
 """
 
 
