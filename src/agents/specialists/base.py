@@ -1,0 +1,237 @@
+"""Обёртка специалистов (разделы 6 и 13): задание, вызов агента, отчёт.
+
+Специалист — агент (модель, инструменты, цикл), собранный через create_agent
+с response_format=SpecialistResult. Агент вызывается внутри узла-обёртки с
+передачей родительского config, поэтому чекпойнтер один. В общее состояние
+обёртка пишет только структурированные отчёты и собственную историю
+сообщений. Отчёт — единственное, что специалист пишет в общее состояние.
+
+Бюджеты (раздел 15): ModelCallLimitMiddleware(run_limit=6, exit_behavior="end")
+— при исчерпании агент завершается без структурированного выхода, обёртка
+получает отсутствие отчёта, а не исключение. Повтор сбоя — один, внутри
+обёртки (decision_gate второго запуска не делает).
+"""
+
+import time
+from pathlib import Path
+from typing import Any
+
+from langchain.agents import create_agent
+from langchain.agents.middleware import (
+    ModelCallLimitMiddleware,
+    ToolErrorMiddleware,
+    ToolRetryMiddleware,
+)
+from langchain_core.messages import AnyMessage, HumanMessage
+from langchain_core.runnables import RunnableConfig
+
+from agents.config import ROLE_SPECIALIST, load_config
+from agents.llm import STUB_ROLE_KEY, build_chat_model
+from agents.runtime import get_store, logger
+from agents.schemas import PlanItem, SpecialistReport, SpecialistResult
+from agents.state import TicketState
+from tools.orders import SpecialistContext
+
+PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
+
+# Имя специалиста → ключ его истории сообщений в состоянии тикета
+MESSAGE_KEYS = {
+    "ORDERS": "orders_messages",
+    "BILLING": "billing_messages",
+    "PRODUCT_EXPERT": "product_expert_messages",
+}
+
+_SPECIALIST_NODES = {
+    "ORDERS": "orders_agent",
+    "BILLING": "billing_agent",
+    "PRODUCT_EXPERT": "product_expert_agent",
+}
+
+
+def _tool_error_handler(exc: Exception, request: Any) -> str:
+    """Сбой инструмента возвращается модели как ToolMessage со статусом
+    error (раздел 13, ToolErrorMiddleware); специалист сообщит об этом в
+    отчёте FAILED с failure_kind=TOOL_ERROR."""
+    name = request.tool_call["name"]
+    return (
+        f"Инструмент `{name}` завершился ошибкой ({type(exc).__name__}); проверь вход и повтори или верни отчёт FAILED."
+    )
+
+
+# Критичный middleware первым (раздел 13): обёртки вкладываются, первый
+# охватывает остальные
+_TOOL_MIDDLEWARE_AFTER_LIMIT = (
+    ToolRetryMiddleware(max_retries=1, on_failure="continue"),
+    ToolErrorMiddleware(_tool_error_handler),
+)
+
+
+def build_specialist_agent(tools: list, system_prompt: str, config: RunnableConfig | None):
+    """Собирает агента специалиста: модель роли specialist, инструменты,
+    строгий отчёт по схеме, бюджеты (разделы 6, 13, 15)."""
+    cfg = load_config()
+    model = build_chat_model(ROLE_SPECIALIST, cfg, config)
+    return create_agent(
+        model,
+        tools=list(tools),
+        system_prompt=system_prompt,
+        response_format=SpecialistResult,
+        middleware=[
+            ModelCallLimitMiddleware(run_limit=cfg.budgets.specialist_model_calls, exit_behavior="end"),
+            *_TOOL_MIDDLEWARE_AFTER_LIMIT,
+        ],
+        context_schema=SpecialistContext,
+    )
+
+
+def build_task_text(name: str, assignments: list[PlanItem], state: TicketState) -> str:
+    """Задание специалисту: только его срез — пункты, сущности, контекст
+    клиента, отчёты предыдущих волн как основания (раздел 5)."""
+    lines = [f"Задание по пунктам плана ({len(assignments)}):"]
+    for item in assignments:
+        lines.append("")
+        lines.append(f"Пункт {item.id}, интент {item.intent.intent}:")
+        lines.append(f"— что спрашивает клиент: {item.intent.brief}")
+        if item.intent.entities:
+            entities = "; ".join(f"{key}={value}" for key, value in item.intent.entities.items())
+            lines.append(f"— сущности: {entities}")
+        if item.money:
+            lines.append("— у пункта есть денежная часть: предложи операции со статусом PROPOSED")
+
+    reports = state.get("reports") or []
+    grounds: dict[str, list[str]] = {}
+    for report in reports:
+        points = [point.text for point in report.client_points]
+        if points:
+            grounds.setdefault(report.plan_item_id, []).extend(points)
+    if grounds:
+        lines.append("")
+        lines.append("Основания из отчётов предыдущих волн:")
+        for item_id, points in grounds.items():
+            lines.append(f"— {item_id}: " + " | ".join(points[:5]))
+
+    context = state.get("context")
+    if context is not None:
+        lines.append("")
+        if context.profile is not None:
+            lines.append(f"Клиент: {context.profile.full_name}")
+        if context.memory_facts:
+            facts = "; ".join(fact.text for fact in context.memory_facts[:3])
+            lines.append(f"Факты из прошлых обращений: {facts}")
+
+    messages = state.get("client_messages") or []
+    if messages:
+        lines.append("")
+        lines.append("Тексты клиента:")
+        lines.extend(f"— {message.text}" for message in messages[-3:])
+    return "\n".join(lines)
+
+
+def failed_report(item: PlanItem, *, failure_kind: str = "OTHER") -> SpecialistReport:
+    """Детерминированный отчёт FAILED, когда структурированного выхода нет
+    (раздел 6): обёртка формирует его сама, без модели."""
+    return SpecialistReport(
+        plan_item_id=item.id,
+        status="FAILED",
+        failure_kind=failure_kind,  # type: ignore[arg-type]
+        clarification_question=None,
+        suggested_intent=None,
+        new_intent=None,
+        actions=[],
+        client_points=[],
+        policy_refs=[],
+    )
+
+
+def normalize_reports(result: SpecialistResult, assignments: list[PlanItem]) -> list[SpecialistReport]:
+    """Приводит отчёты агента к пунктам задания: по пункту без отчёта —
+    FAILED (OTHER); FAILED с NEEDS_INFO нормализуется в NEEDS_CLARIFICATION
+    (специалист просит данные — это уточнение по правилу 1 раздела 7)."""
+    by_item: dict[str, SpecialistReport] = {}
+    for report in result.reports:
+        by_item[report.plan_item_id] = report
+
+    reports: list[SpecialistReport] = []
+    for item in assignments:
+        report = by_item.get(item.id)
+        if report is None:
+            reports.append(failed_report(item, detail="специалист не вернул отчёт по пункту"))
+            continue
+        report = report.model_copy(update={"plan_item_id": item.id})
+        if report.status == "FAILED" and report.failure_kind == "NEEDS_INFO":
+            question = report.clarification_question or "Уточните, пожалуйста, детали вашего обращения"
+            report = report.model_copy(update={"status": "NEEDS_CLARIFICATION", "clarification_question": question})
+        reports.append(report)
+    return reports
+
+
+async def run_specialist(
+    *,
+    name: str,
+    tools: list,
+    prompt_file: str,
+    state: TicketState,
+    config: RunnableConfig | None,
+) -> dict:
+    """Узел-обёртка специалиста: задание → агент → отчёты + история сообщений."""
+    plan = state.get("plan") or {}
+    wave = state.get("wave_index", 0)
+    assignments = [
+        item for item in plan.values() if item.specialist == name and item.status == "IN_PROGRESS" and item.wave == wave
+    ]
+    if not assignments:
+        return {}
+
+    store = get_store()
+    cfg = load_config()
+    task_text = build_task_text(name, assignments, state)
+    # Сценарий заглушек размечается по имени специалиста (параллельные ветки
+    # делят одну роль): ключ в configurable, конфиг не мутируем.
+    specialist_config = {
+        **(config or {}),
+        "configurable": {
+            **((config or {}).get("configurable") or {}),
+            STUB_ROLE_KEY: f"specialist:{name}",
+        },
+    }
+    agent = build_specialist_agent(tools, (PROMPTS_DIR / prompt_file).read_text(encoding="utf-8"), specialist_config)
+    context = SpecialistContext(customer_id=state["customer_id"], ticket_id=state["ticket_id"])
+
+    started = time.monotonic()
+    structured: SpecialistResult | None = None
+    messages: list[AnyMessage] = []
+    last_error: Exception | None = None
+    attempts = 1 + max(cfg.budgets.specialist_retries, 0)
+    for _ in range(attempts):
+        try:
+            result = await agent.ainvoke(
+                {"messages": [HumanMessage(content=task_text)]},
+                config=specialist_config,
+                context=context,
+            )
+            messages = list(result.get("messages") or [])
+            candidate = result.get("structured_response")
+            if isinstance(candidate, SpecialistResult):
+                structured = candidate
+                break
+        except Exception as exc:  # noqa: BLE001 — повтор внутри обёртки, раздел 7
+            last_error = exc
+            logger.warning("Специалист %s упал (попытка повторяется): %s", name, exc)
+
+    latency_ms = (time.monotonic() - started) * 1000
+    if structured is None:
+        if last_error is not None:
+            logger.warning("Специалист %s: отчёта нет после повтора — %s", name, last_error)
+        reports = [failed_report(item) for item in assignments]
+    else:
+        reports = normalize_reports(structured, assignments)
+
+    for report in reports:
+        store.log_specialist_report(
+            ticket_id=state["ticket_id"],
+            specialist=name,
+            report=report.model_dump(mode="json"),
+            latency_ms=latency_ms / max(len(reports), 1),
+        )
+    message_key = MESSAGE_KEYS[name]
+    return {"reports": reports, message_key: messages}

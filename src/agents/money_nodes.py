@@ -1,0 +1,377 @@
+"""Денежный контур из трёх узлов кода (раздел 8): money_check, money_pause,
+money_execute. Модели здесь нет: лимит на тикет и суммы считает код,
+политика — чистая функция (tools/policy.py), исполнение — apply_operations
+(tools/money.py), вызываемое только из этих узлов.
+
+Почему узлов три: interrupt() после возобновления перезапускает узел с
+начала; проверка, пауза и финальное исполнение разнесены, чтобы ничего не
+выполнялось повторно. Заявка записывается до паузы и переживает перезапуск
+процесса (таблица approval_requests).
+"""
+
+from decimal import Decimal
+
+from langchain_core.runnables import RunnableConfig
+from langgraph.types import interrupt
+
+from agents.plan import latest_reports
+from agents.runtime import get_store
+from agents.schemas import ActionRecord, ClientPoint, PlanItem, SpecialistReport
+from agents.state import TicketState
+from tools.money import (
+    ContourOp,
+    apply_operations,
+    available_amount,
+    operation_precondition,
+    ticket_limit_left,
+)
+from tools.policy import evaluate
+
+# Отчёт денежного контура: специалист в журнале (specialist_reports)
+CONTOUR_NAME = "MONEY_CONTOUR"
+
+
+def _money_items(plan: dict[str, PlanItem]) -> list[PlanItem]:
+    return [item for item in plan.values() if item.money]
+
+
+def _proposed_from_report(report: SpecialistReport | None) -> list[ActionRecord]:
+    if report is None:
+        return []
+    return [action for action in report.actions if action.status == "PROPOSED"]
+
+
+def _copy_with_actions(report: SpecialistReport, actions: list[ActionRecord], status: str) -> SpecialistReport:
+    return report.model_copy(update={"actions": actions, "status": status})  # type: ignore[arg-type]
+
+
+def collect_proposed_operations(state: TicketState) -> dict[str, list[ActionRecord]]:
+    """Предложенные операции по пунктам денежной волны (актуальные отчёты)."""
+    plan = state.get("plan") or {}
+    actual = latest_reports(state.get("reports") or [])
+    result: dict[str, list[ActionRecord]] = {}
+    for item in _money_items(plan):
+        proposed = _proposed_from_report(actual.get(item.id))
+        if proposed:
+            result[item.id] = proposed
+    return result
+
+
+def _evaluate_split(
+    state: TicketState, operations: list[ActionRecord]
+) -> tuple[list[ContourOp], list[tuple[ActionRecord, Decimal, Decimal, str]], list[tuple[ActionRecord, str]]]:
+    """Первичная разбивка предложений: исполнить сразу / заявка оператору /
+    отказ политики. Внутри apply_operations будет повторная проверка —
+    здесь она нужна, чтобы отделить сверхлимитные (их не исполняем).
+
+    Возвращает (immediate_ops, deferred[(action, amount, limit, reason)],
+    skipped[(action, reason)]).
+    """
+    store = get_store()
+    ticket_id = state["ticket_id"]
+    customer_id = state["customer_id"]
+    limit_left = ticket_limit_left(store, ticket_id)
+    immediate: list[ContourOp] = []
+    deferred: list[tuple[ActionRecord, Decimal, Decimal, str]] = []
+    skipped: list[tuple[ActionRecord, str]] = []
+    for action in operations:
+        op = ContourOp(kind=action.kind, target_id=action.target_id)
+        available = available_amount(store, op)
+        precondition_ok = operation_precondition(store, customer_id, op)
+        verdict = evaluate(op, limit_left, available, precondition_ok=precondition_ok)
+        if verdict.allowed:
+            immediate.append(op)
+            if verdict.amount is not None:
+                limit_left -= verdict.amount
+        elif verdict.requires_approval:
+            deferred.append((action, verdict.amount or Decimal("0"), verdict.limit or Decimal("0"), verdict.reason))
+        else:
+            skipped.append((action, verdict.reason))
+    return immediate, deferred, skipped
+
+
+async def money_check(state: TicketState, config: RunnableConfig | None = None) -> dict:
+    """Лимит на тикет: исполнить в пределах сразу, сверхлимитные оставить
+    ждать подтверждения."""
+    store = get_store()
+    actual = latest_reports(state.get("reports") or [])
+    by_item = collect_proposed_operations(state)
+    if not by_item:
+        return {}
+
+    all_actions = [action for actions in by_item.values() for action in actions]
+    immediate, deferred, skipped = _evaluate_split(state, all_actions)
+
+    to_run = immediate + [ContourOp(kind=action.kind, target_id=action.target_id) for action, _reason in skipped]
+    results: list[dict] = []
+    if to_run:
+        results = apply_operations(
+            store,
+            ticket_id=state["ticket_id"],
+            customer_id=state["customer_id"],
+            wave=state.get("wave_index"),
+            operations=to_run,
+        )
+    results_by_key = {f"{state['ticket_id']}:{r['kind']}:{r['target_id']}": r for r in results}
+
+    # Обновлённые отчёты по каждому затронутому пункту (раздел 8: статусы
+    # операций контур записывает в отчёты, актуальный — последний по пункту).
+    updated_reports: list[SpecialistReport] = []
+    deferred_map = {(action.kind, action.target_id): (amount, limit) for action, amount, limit, _reason in deferred}
+    for item_id, actions in by_item.items():
+        new_actions: list[ActionRecord] = []
+        points: list[ClientPoint] = []
+        item_partial = False
+        for action in actions:
+            key = f"{state['ticket_id']}:{action.kind}:{action.target_id}"
+            result = results_by_key.get(key)
+            if result is not None:
+                new_action = action.model_copy(
+                    update={"status": result["status"], "amount": Decimal(str(result["amount"]))}
+                )
+                new_actions.append(new_action)
+                if result["status"] == "DONE":
+                    points.append(
+                        ClientPoint(
+                            text=f"Исполнено сразу: {result['kind']} на {result['amount']:.0f} ₽",
+                            source="money_contour",
+                        )
+                    )
+                elif result["status"] == "SKIPPED":
+                    item_partial = True
+                    points.append(
+                        ClientPoint(
+                            text=(
+                                f"Операция {result['kind']} не исполнена:"
+                                " возвращать уже нечего или условие не выполнено"
+                            ),
+                            source="money_contour",
+                        )
+                    )
+                continue
+            deferred_amount = deferred_map.get((action.kind, action.target_id))
+            if deferred_amount is not None:
+                amount, limit = deferred_amount
+                new_actions.append(action.model_copy(update={"status": "AWAITING_APPROVAL", "amount": amount}))
+                points.append(
+                    ClientPoint(
+                        text=(
+                            f"Ждёт подтверждения старшего оператора: {action.kind}"
+                            f" на {amount:.0f} ₽ (лимит тикета {limit:.0f} ₽)"
+                        ),
+                        source="money_contour",
+                    )
+                )
+            else:
+                new_actions.append(action)
+        report = actual.get(item_id)
+        if report is None:
+            report = SpecialistReport(
+                plan_item_id=item_id,
+                status="RESOLVED",
+                failure_kind=None,
+                clarification_question=None,
+                suggested_intent=None,
+                new_intent=None,
+                actions=new_actions,
+                client_points=points,
+                policy_refs=[],
+            )
+        else:
+            report = _copy_with_actions(report, new_actions, "PARTIAL" if item_partial else "RESOLVED")
+            report = report.model_copy(update={"client_points": list(report.client_points) + points})
+        updated_reports.append(report)
+
+    return {"reports": updated_reports}
+
+
+async def money_pause(state: TicketState, config: RunnableConfig | None = None) -> dict:
+    """Заявка в approval_requests до паузы; затем interrupt() (раздел 8).
+
+    Запись идемпотентна по ключу «тикет:волна»: после возобновления узел
+    выполняется с начала и повторную заявку не создаёт. Заявка переживает
+    перезапуск процесса: живёт в таблице, не в снимке графа.
+    """
+    store = get_store()
+    plan = state.get("plan") or {}
+    actual = latest_reports(state.get("reports") or [])
+    by_item = collect_proposed_operations(state)
+    awaiting_actions = [action for item_actions in by_item.values() for action in item_actions]
+    # После money_check у сверхлимитных статус AWAITING_APPROVAL:
+    awaiting = [action for action in awaiting_actions if action.status == "AWAITING_APPROVAL"]
+    if not awaiting:
+        return {}
+
+    ticket_id = state["ticket_id"]
+    wave = state.get("wave_index", 0)
+
+    operations_payload = [
+        {
+            "kind": action.kind,
+            "target_id": action.target_id,
+            "amount": float(action.amount or Decimal("0")),
+            "verdict_reason": "AMOUNT_OVER_LIMIT",
+        }
+        for action in awaiting
+    ]
+    grounds = []
+    for item_id in by_item:
+        report = actual.get(item_id)
+        grounds.append(
+            {
+                "plan_item_id": item_id,
+                "intent": plan[item_id].intent.intent if item_id in plan else None,
+                "client_points": [point.text for point in (report.client_points if report else [])],
+                "policy_refs": list(report.policy_refs) if report else [],
+            }
+        )
+
+    request = store.create_approval_request(
+        ticket_id=ticket_id,
+        wave=wave,
+        operations=operations_payload,
+        grounds=grounds,
+    )
+    # Строки операций в money_operations со статусом AWAITING_APPROVAL:
+    # money_execute переводит их в DONE/REJECTED по решению оператора.
+    for payload_op in operations_payload:
+        retry_key = f"{ticket_id}:{payload_op['kind']}:{payload_op['target_id']}"
+        store.insert_money_operation(
+            ticket_id=ticket_id,
+            wave=wave,
+            kind=payload_op["kind"],
+            target_id=payload_op["target_id"],
+            retry_key=retry_key,
+            amount=Decimal(str(payload_op["amount"])),
+            verdict_reason=payload_op["verdict_reason"],
+            status="AWAITING_APPROVAL",
+            approval_request_id=request["request_id"],
+        )
+
+    interrupt(
+        {
+            "request_id": request["request_id"],
+            "ticket_id": ticket_id,
+            "operations": operations_payload,
+            "message": "Сверхлимитные операции ждут подтверждения старшего оператора",
+        }
+    )
+    # Этот код выполняется только после решения оператора (узел перезапущен,
+    # interrupt вернул значение вместо остановки графа).
+    return {"pending_approval_id": request["request_id"]}
+
+
+async def money_execute(state: TicketState, config: RunnableConfig | None = None) -> dict:
+    """Повторная проверка по актуальной бухгалтерии и исполнение
+    подтверждённого оператором (раздел 8, пункт 5).
+
+    Исполняется минимум из подтверждённой суммы и доступной: правкой в
+    заявке можно только уменьшить возврат, завысить нельзя. Отклонённые
+    операции не исполняются, пункт закрывается со статусом PARTIAL.
+    """
+    import json as _json
+
+    store = get_store()
+    request_id = state.get("pending_approval_id")
+    request = store.get_approval_request(request_id) if request_id else None
+    if request is None:
+        request = store.latest_approval_request(state["ticket_id"])
+    if request is None or request["status"] not in ("APPROVED", "REJECTED"):
+        return {}
+
+    decisions = store.get_decisions(request["request_id"])
+    decision_row = decisions[-1] if decisions else None
+    decision = decision_row["decision"] if decision_row else "APPROVE"
+    requested: list[dict] = _json.loads(request["operations"])
+    edited: dict[str, Decimal] | None = None
+    if decision == "EDIT" and decision_row is not None and decision_row["edited_operations"]:
+        edited = {
+            f"{op['kind']}:{op['target_id']}": Decimal(str(op["amount"]))
+            for op in _json.loads(decision_row["edited_operations"])
+        }
+
+    results: list[dict] = []
+    if request["status"] == "APPROVED":
+        ops = []
+        for op in requested:
+            amount = None
+            if edited is not None:
+                amount = edited.get(f"{op['kind']}:{op['target_id']}")
+            ops.append(
+                ContourOp(
+                    kind=op["kind"],
+                    target_id=op["target_id"],
+                    amount=amount,
+                    approval_request_id=request["request_id"],
+                )
+            )
+        results = apply_operations(
+            store,
+            ticket_id=state["ticket_id"],
+            customer_id=state["customer_id"],
+            wave=request["wave"],
+            operations=ops,
+        )
+    results_by_key = {f"{r['kind']}:{r['target_id']}": r for r in results}
+
+    plan = dict(state.get("plan") or {})
+    actual = latest_reports(state.get("reports") or [])
+    updated_reports: list[SpecialistReport] = []
+    rejected_items: set[str] = set()
+    for item_id, item in plan.items():
+        if not item.money:
+            continue
+        report = actual.get(item_id)
+        awaiting = [a for a in (report.actions if report else []) if a.status == "AWAITING_APPROVAL"]
+        if report is None or not awaiting:
+            continue
+        new_actions: list[ActionRecord] = []
+        points: list[ClientPoint] = []
+        rejected_here = False
+        for action in report.actions:
+            if action.status != "AWAITING_APPROVAL":
+                new_actions.append(action)
+                continue
+            key = f"{action.kind}:{action.target_id}"
+            result = results_by_key.get(key)
+            if request["status"] == "REJECTED" or result is None:
+                new_actions.append(action.model_copy(update={"status": "REJECTED_BY_OPERATOR"}))
+                rejected_here = True
+                points.append(
+                    ClientPoint(
+                        text=f"Операция {action.kind} не исполнена: отклонена старшим оператором",
+                        source="money_contour",
+                    )
+                )
+            else:
+                new_actions.append(
+                    action.model_copy(update={"status": result["status"], "amount": Decimal(str(result["amount"]))})
+                )
+                if result["status"] == "DONE":
+                    points.append(
+                        ClientPoint(
+                            text=(
+                                f"Исполнено после подтверждения оператора: {result['kind']} на {result['amount']:.0f} ₽"
+                            ),
+                            source="money_contour",
+                        )
+                    )
+                elif result["status"] == "SKIPPED":
+                    points.append(
+                        ClientPoint(
+                            text=f"Операция {action.kind} не исполнена: возвращать уже нечего или условие не выполнено",
+                            source="money_contour",
+                        )
+                    )
+        new_report = _copy_with_actions(report, new_actions, "PARTIAL" if rejected_here else "RESOLVED")
+        new_report = new_report.model_copy(update={"client_points": list(new_report.client_points) + points})
+        updated_reports.append(new_report)
+        if rejected_here:
+            rejected_items.add(item_id)
+            item = plan[item_id].model_copy(update={"status": "PARTIAL"})
+            plan[item_id] = item
+
+    updates: dict = {"reports": updated_reports}
+    if rejected_items:
+        updates["plan"] = plan
+    return updates
