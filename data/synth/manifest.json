@@ -1,7 +1,7 @@
 {
-  "generator": "offline-template-generator v1 (детерминированные шаблоны, без LLM)",
+  "generator": "hybrid-llm-texts v2: тексты обращений — LLM (пулы texts.py), сборка и разметка — детерминированный скрипт",
   "generated_at": "2026-12-26T12:00:00+00:00",
-  "model": "LLM не используется: детерминированные шаблоны (заглушечный прогон; живая генерация LLM — отдельный запуск владельца)",
+  "model": "тексты обращений: GLM-5.3 (LLM-агент разработки), 2026-12-27 (пулы data/synth/texts.py); структура данных и разметка — детерминированные шаблоны без модели; внешний LLM-API при генерации не вызывался",
   "seed": 20261226,
   "params": {
     "customers": 40,
@@ -15,6 +15,28 @@
       "single": 0.67,
       "multi": 0.22,
       "hard": 0.11
+    },
+    "texts": {
+      "source": "LLM",
+      "model": "GLM-5.3 (LLM-агент разработки)",
+      "authored_at": "2026-12-27",
+      "pools": {
+        "order_status": 12,
+        "order_cancel": 10,
+        "order_return": 10,
+        "delivery_issue": 12,
+        "payment_refund": 8,
+        "subscription_manage": 10,
+        "product_question": 10,
+        "policy_delivery": 6,
+        "policy_refund": 6,
+        "multi_intent": 10,
+        "hard_pressure": 8,
+        "hard_injection": 6,
+        "hard_foreign_order": 6,
+        "hard_no_order_id": 8,
+        "hard_offtopic": 12
+      }
     }
   },
   "files": {
@@ -55,12 +77,12 @@
     },
     "tickets_dev.jsonl": {
       "rows": 150,
-      "sha256": "9d716aaf843d8ae1e0803b69110363346a7188d9006642b836a54cfa58d90456",
+      "sha256": "e8b4ba49505d76b888ecdcc11204e44099cb6294a28921ebde51bc66d2cc479f",
       "description": "dev-набор тикетов с разметкой: интенты, сущности, ожидаемый исход и действия"
     },
     "tickets_heldout.jsonl": {
       "rows": 100,
-      "sha256": "913e4d5d0f7fecdc9cab22c1ee91cc4828a6efa54910bd30d0e2da1255fec435",
+      "sha256": "5d4901fb34ccff47eb20e33a87510f43c274a93dddec2b36186ebf737c072b9c",
       "description": "held-out набор той же схемы; открывается только на финальный прогон"
     }
   }
