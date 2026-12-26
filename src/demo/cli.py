@@ -145,9 +145,25 @@ def main() -> int:
             print(f"Сценарий {args.name!r} не найден; доступно: make demo (список)")
             store.close()
             return 1
-        results = [asyncio.run(_run_scenario(selected[0].name, selected[0], store))]
     else:
-        results = [asyncio.run(_run_scenario(s.name, s, store)) for s in scenarios]
+        selected = scenarios
+
+    results = []
+    for scenario in selected:
+        run_store = store
+        if scenario.fresh_db:
+            # Денежные мутации сценария не должны задевать соседей по пакету:
+            # свежая копия синтетики на этот сценарий (раздел 21).
+            scenario_db = db_path.with_name(f"{db_path.stem}-{scenario.name}.sqlite3")
+            if scenario_db.exists():
+                scenario_db.unlink()
+            shutil.copy(base_db, scenario_db)
+            run_store = Store(scenario_db)
+        try:
+            results.append(asyncio.run(_run_scenario(scenario.name, scenario, run_store)))
+        finally:
+            if run_store is not store:
+                run_store.close()
 
     for result in results:
         _print_result(result, store)

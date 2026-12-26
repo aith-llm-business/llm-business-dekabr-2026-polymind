@@ -52,7 +52,12 @@ MECHANICS_TESTS = [
 
 
 def run_demo_scenarios() -> tuple[list[dict], list[str]]:
-    """Демо-сценарии на свежей копии синтетики; возвращает сводки и ошибки."""
+    """Демо-сценарии на свежей копии синтетики; возвращает сводки и ошибки.
+
+    Денежные сценарии (fresh_db) идут на отдельных копиях базы: их возвраты
+    не задевают соседей по пакету (иначе повторный возврат по той же строке
+    платежа деградирует до SKIPPED вместо заявки оператору).
+    """
     base_db = build_synth_db()
     work_db = base_db.with_name("eval-agents-work.sqlite3")
     if work_db.exists():
@@ -64,9 +69,16 @@ def run_demo_scenarios() -> tuple[list[dict], list[str]]:
     scenarios: list[DemoScenario] = collect_scenarios(store.conn)
     try:
         for scenario in scenarios:
+            run_store = store
+            if scenario.fresh_db:
+                scenario_db = work_db.with_name(f"{work_db.stem}-{scenario.name}.sqlite3")
+                if scenario_db.exists():
+                    scenario_db.unlink()
+                shutil.copy(base_db, scenario_db)
+                run_store = Store(scenario_db)
             started = time.monotonic()
             try:
-                result: DemoResult = asyncio.run(_run_scenario(scenario.name, scenario, store))
+                result: DemoResult = asyncio.run(_run_scenario(scenario.name, scenario, run_store))
                 ok = result.status in GOOD_STATUSES and result.error is None
                 summaries.append(
                     {
@@ -88,6 +100,9 @@ def run_demo_scenarios() -> tuple[list[dict], list[str]]:
             except Exception as exc:  # noqa: BLE001 — раннер собирает все сбои
                 summaries.append({"scenario": scenario.name, "status": "CRASH", "ok": False, "error": str(exc)})
                 errors.append(f"{scenario.name}: {type(exc).__name__}: {exc}")
+            finally:
+                if run_store is not store:
+                    run_store.close()
     finally:
         store.close()
     return summaries, errors

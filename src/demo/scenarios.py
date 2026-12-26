@@ -105,6 +105,7 @@ class DemoScenario:
     description: str
     prepare: object  # Callable[[sqlite3.Connection], list[DemoStep]]
     needs_services: bool = False  # требует живых Qdrant/embedder
+    fresh_db: bool = False  # мутирует денежные данные — свежая копия базы, чтобы не задеть соседей по пакету
 
 
 @dataclass
@@ -696,11 +697,13 @@ def collect_scenarios(conn: sqlite3.Connection) -> list[DemoScenario]:
             "multi_intent_approval",
             "Мульти-интент (раздел 18): неденежные волны, денежная волна, заявка на подтверждение, решение оператора",
             lambda conn: build_multi_intent_approval(lost, subscriber),
+            fresh_db=True,
         ),
         DemoScenario(
             "refund_rejected",
             "Возврат сверх лимита: заявка, отклонение оператора, честный итог клиенту",
             lambda conn: build_refund_rejected(lost),
+            fresh_db=True,
         ),
         DemoScenario(
             "kb_question",
