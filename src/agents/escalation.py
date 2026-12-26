@@ -66,12 +66,17 @@ async def escalation(state: TicketState, config: RunnableConfig | None = None) -
     store = get_store()
     cfg = load_config()
     next_step = state.get("next_step")
+    classification = state.get("classification")
+    counters = state.get("counters")
+    budget_spent = counters is not None and counters.ask_client_rounds >= cfg.budgets.ask_client_rounds
     reason = getattr(next_step, "escalation_reason", None) or (
-        "ROUTER_DECISION"
-        if (state.get("classification") is not None and state["classification"].route == "ESCALATE")
+        # Бюджет вопросов израсходован и код роутера сменил маршрут на ESCALATE
+        "BUDGET_EXCEEDED"
+        if (budget_spent and classification is not None and classification.route == "ESCALATE")
+        else "ROUTER_DECISION"
+        if (classification is not None and classification.route == "ESCALATE")
         else "SPECIALIST_FAILED"
     )
-    classification = state.get("classification")
     urgency = classification.classification.urgency if classification else "MEDIUM"
 
     plan = state.get("plan") or {}

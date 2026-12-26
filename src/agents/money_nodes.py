@@ -45,6 +45,15 @@ def _copy_with_actions(report: SpecialistReport, actions: list[ActionRecord], st
     return report.model_copy(update={"actions": actions, "status": status})  # type: ignore[arg-type]
 
 
+def _row_op_id(store, ticket_id: str, action: ActionRecord) -> int:
+    """Находит строку money_operations по ключу повтора для обновления статуса."""
+    retry_key = f"{ticket_id}:{action.kind}:{action.target_id}"
+    row = store.conn.execute("SELECT op_id FROM money_operations WHERE retry_key = ?", (retry_key,)).fetchone()
+    if row is None:
+        raise ValueError(f"Нет строки money_operations для {retry_key}")
+    return int(row["op_id"])
+
+
 def collect_proposed_operations(state: TicketState) -> dict[str, list[ActionRecord]]:
     """Предложенные операции по пунктам денежной волны (актуальные отчёты)."""
     plan = state.get("plan") or {}
@@ -344,6 +353,12 @@ async def money_execute(state: TicketState, config: RunnableConfig | None = None
             if request["status"] == "REJECTED" or result is None:
                 new_actions.append(action.model_copy(update={"status": "REJECTED_BY_OPERATOR"}))
                 rejected_here = True
+                # Строка операции в money_operations — аудит (раздел 16)
+                store.update_money_operation_status(
+                    _row_op_id(store, state["ticket_id"], action),
+                    "REJECTED_BY_OPERATOR",
+                    "AMOUNT_OVER_LIMIT",
+                )
                 points.append(
                     ClientPoint(
                         text=f"Операция {action.kind} не исполнена: отклонена старшим оператором",
@@ -364,6 +379,11 @@ async def money_execute(state: TicketState, config: RunnableConfig | None = None
                         )
                     )
                 elif result["status"] == "SKIPPED":
+                    store.update_money_operation_status(
+                        _row_op_id(store, state["ticket_id"], action),
+                        "SKIPPED",
+                        "REPEAT_REFUND",
+                    )
                     points.append(
                         ClientPoint(
                             text=f"Операция {action.kind} не исполнена: возвращать уже нечего или условие не выполнено",

@@ -69,3 +69,9 @@ select = ["E", "F", "W", "I", "UP", "B"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 asyncio_mode = "auto"
+# Шум сериализации чекпойнтера LangGraph (снимок восстанавливает Pydantic-
+# модели состояния) и контекста инструментов — не относится к проверкам.
+filterwarnings = [
+    "ignore:Deserializing unregistered type",
+    "ignore:Pydantic serializer warnings",
+]
