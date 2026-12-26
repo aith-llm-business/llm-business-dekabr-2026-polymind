@@ -45,8 +45,8 @@ policy:
 # На заглушках не применяются; enforcement (семафор вокруг вызова модели и
 # Qdrant) добавляется при подключении LLM-API владельцем.
 limits:
-  llm_concurrency: 8
-  qdrant_concurrency: 8
+  llm_concurrency: 10
+  qdrant_concurrency: 10
 
 budgets:
   specialist_model_calls: 6

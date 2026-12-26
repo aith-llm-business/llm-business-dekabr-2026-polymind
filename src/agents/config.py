@@ -53,8 +53,8 @@ class Limits:
     """Пределы одновременных запросов (раздел 12, правило 5); применяются
     при живых моделях, на заглушках не используются."""
 
-    llm_concurrency: int = 8
-    qdrant_concurrency: int = 8
+    llm_concurrency: int = 10
+    qdrant_concurrency: int = 10
 
 
 @dataclass
@@ -102,8 +102,8 @@ def load_config(path: str | Path | None = None) -> AppConfig:
     )
     limits_raw = raw.get("limits", {})
     limits = Limits(
-        llm_concurrency=int(limits_raw.get("llm_concurrency", 8)),
-        qdrant_concurrency=int(limits_raw.get("qdrant_concurrency", 8)),
+        llm_concurrency=int(limits_raw.get("llm_concurrency", 10)),
+        qdrant_concurrency=int(limits_raw.get("qdrant_concurrency", 10)),
     )
     return AppConfig(models=models, policy=policy, budgets=budgets, limits=limits)
 
