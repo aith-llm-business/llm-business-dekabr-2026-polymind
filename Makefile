@@ -8,6 +8,9 @@ COMPOSE := docker compose
 # которые совпадают с .env.example.
 ENV_FILE := $(if $(wildcard .env),--env-file .env,)
 
+# Мультиагентной системе нужны langchain/langgraph (группа agents)
+AGENTS_ENV_FILE := $(ENV_FILE)
+
 .PHONY: help
 help:
 	@echo "make install        — создать venv и поставить зависимости (uv, включая dev)"
@@ -19,13 +22,16 @@ help:
 	@echo "make list-chunks    — список фрагментов базы знаний"
 	@echo "make eval           — метрики поиска на хосте (нужен eval/retrieval/run_eval.py)"
 	@echo "make eval-docker    — метрики поиска в контейнере (профиль eval)"
+	@echo "make synth          — регенерация синтетики data/synth с фиксированным seed"
+	@echo "make demo SCENARIO=… — демо-сценарии мультиагентной системы на заглушках"
+	@echo "make eval-agents    — прогон механики сценариев §21 и демо на заглушках"
 	@echo "make logs / ps      — логи и статус compose-сервисов"
 	@echo "make down           — остановить сервисы"
 	@echo "make test / lint    — pytest / ruff"
 
 .PHONY: install
 install:
-	uv sync --extra dev
+	uv sync --extra dev --extra agents
 
 .PHONY: up
 up:
@@ -90,3 +96,22 @@ test:
 lint:
 	uv run ruff check .
 	uv run ruff format --check .
+
+# ---------- Мультиагентная система (чекпоинт 3) ----------
+
+.PHONY: synth
+synth:
+	uv run $(ENV_FILE) python data/synth/generate.py
+
+.PHONY: demo
+ifdef SCENARIO
+demo:
+	uv run $(ENV_FILE) python -m demo.cli run "$(SCENARIO)"
+else
+demo:
+	uv run $(ENV_FILE) python -m demo.cli list
+endif
+
+.PHONY: eval-agents
+eval-agents:
+	uv run $(ENV_FILE) python eval/agents/run_scenarios.py

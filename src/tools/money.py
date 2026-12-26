@@ -12,6 +12,7 @@ apply_operations — единственный инструмент с денеж
 """
 
 from dataclasses import dataclass
+from datetime import UTC
 from decimal import Decimal
 from typing import Any
 
@@ -76,7 +77,10 @@ def operation_precondition(store: Store, customer_id: str, operation: MoneyOpera
         if subscription is None or not subscription.get("last_charge_at"):
             return False
         charged = datetime.fromisoformat(str(subscription["last_charge_at"]))
-        age_days = (datetime.now() - charged).days
+        if charged.tzinfo is not None:
+            charged = charged.astimezone(UTC).replace(tzinfo=None)
+        now = datetime.now(UTC).replace(tzinfo=None)
+        age_days = (now - charged).days
         return 0 <= age_days < _PRECONDITION_DAYS
 
     # Операции по заказу: нужна целевая строка и предусловие по заказу.

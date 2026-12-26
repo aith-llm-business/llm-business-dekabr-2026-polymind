@@ -1,0 +1,67 @@
+{
+  "generator": "offline-template-generator v1 (детерминированные шаблоны, без LLM)",
+  "generated_at": "2026-12-26T12:00:00+00:00",
+  "model": "LLM не используется: детерминированные шаблоны (заглушечный прогон; живая генерация LLM — отдельный запуск владельца)",
+  "seed": 20261226,
+  "params": {
+    "customers": 40,
+    "orders_per_customer": [
+      1,
+      4
+    ],
+    "tickets_dev": 150,
+    "tickets_heldout": 100,
+    "mix": {
+      "single": 0.67,
+      "multi": 0.22,
+      "hard": 0.11
+    }
+  },
+  "files": {
+    "customers.jsonl": {
+      "rows": 40,
+      "sha256": "49b316ab0c7a23a2a075f530b444a6fe6fec599d11a3ffdca291eb908f06a07f",
+      "description": "Синтетические профили клиентов (маркетплейс «Витрина»); персональные данные вымышлены"
+    },
+    "orders.jsonl": {
+      "rows": 85,
+      "sha256": "ac350d44d1b0ed988487fb5f60598b1f728228e911b7fa3be4aab00b8dd768cd",
+      "description": "Заказы: статус, способ и стоимость доставки, сумма"
+    },
+    "order_items.jsonl": {
+      "rows": 177,
+      "sha256": "20ff83da90918abe8530939a4239ffb06cc3084d9f7b7165e2444a207892fd48",
+      "description": "Позиции заказов"
+    },
+    "deliveries.jsonl": {
+      "rows": 85,
+      "sha256": "8bd4eee826b44c3a3f63bb573be7547bcad5acc0171e56c61f3282943781f3cb",
+      "description": "Отправления: перевозчик, статус, контрольный срок, подтверждение утраты"
+    },
+    "payment_lines.jsonl": {
+      "rows": 126,
+      "sha256": "77b1b74c7239e99fa4391b5e119d97df31414171024cd8643cde1742b66408c0",
+      "description": "Строки платежей: товар/доставка/подписка — основа расчёта доступной суммы"
+    },
+    "subscriptions.jsonl": {
+      "rows": 13,
+      "sha256": "81bb94d61114ce67ab22ae31a21f26499fbf87c1944e2c48de1fcdc107f086f4",
+      "description": "Подписки «Витрина Плюс»: статус, последнее списание"
+    },
+    "delivery_claims.jsonl": {
+      "rows": 7,
+      "sha256": "06794c3316755327d85788183da7fea07f6de729a90013a0942a4c08efbb9ae5",
+      "description": "Претензии по доставке, предзарегистрированные в данных"
+    },
+    "tickets_dev.jsonl": {
+      "rows": 150,
+      "sha256": "9d716aaf843d8ae1e0803b69110363346a7188d9006642b836a54cfa58d90456",
+      "description": "dev-набор тикетов с разметкой: интенты, сущности, ожидаемый исход и действия"
+    },
+    "tickets_heldout.jsonl": {
+      "rows": 100,
+      "sha256": "913e4d5d0f7fecdc9cab22c1ee91cc4828a6efa54910bd30d0e2da1255fec435",
+      "description": "held-out набор той же схемы; открывается только на финальный прогон"
+    }
+  }
+}

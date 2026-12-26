@@ -142,7 +142,11 @@ async def money_check(state: TicketState, config: RunnableConfig | None = None) 
                 if result["status"] == "DONE":
                     points.append(
                         ClientPoint(
-                            text=f"Исполнено сразу: {result['kind']} на {result['amount']:.0f} ₽",
+                            text=(
+                                "Подписка отменена"
+                                if result["kind"] == "CANCEL_SUBSCRIPTION"
+                                else f"Исполнено сразу: {result['kind']} на {result['amount']:.0f} ₽"
+                            ),
                             source="money_contour",
                         )
                     )

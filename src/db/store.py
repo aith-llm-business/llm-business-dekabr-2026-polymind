@@ -30,6 +30,7 @@ class Store:
     """Хранилище: соединение + репозитории доменных данных и журнала."""
 
     def __init__(self, db_path: str | Path) -> None:
+        self.db_path = Path(db_path)
         self.conn: sqlite3.Connection = open_db(db_path)
 
     def close(self) -> None:

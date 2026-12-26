@@ -15,7 +15,6 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from agents.llm_stubs import RoleScript, StubScenario  # noqa: E402
 from db.store import Store  # noqa: E402
 
 # Фиксированные даты синтетики (в прошлом относительно любых прогонов)
@@ -106,26 +105,6 @@ def store(tmp_path: Path) -> Store:
     s.close()
 
 
-def struct_tool_call(name: str, args: dict, call_id: str):
-    """AIMessage с tool call структурированного выхода (ToolStrategy)."""
-    from langchain_core.messages import AIMessage
-
-    return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": call_id}])
-
-
-def tool_call(name: str, args: dict, call_id: str):
-    """AIMessage с обычным tool call доменного инструмента."""
-    from langchain_core.messages import AIMessage
-
-    return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": call_id}])
-
-
-def scenario_of(**roles) -> StubScenario:
-    """Сценарий заглушек: роли → RoleScript."""
-    scripts = {}
-    for key, script in roles.items():
-        if isinstance(script, RoleScript):
-            scripts[key] = script
-        else:
-            scripts[key] = RoleScript(raw=[], structured=list(script))
-    return StubScenario(scripts)
+# Хелперы сценариев живут в src/agents/llm_stubs.py — их используют
+# тесты, демо и eval; здесь они только реэкспортируются для краткости.
+from agents.llm_stubs import scenario_of, struct_tool_call, tool_call  # noqa: E402, F401

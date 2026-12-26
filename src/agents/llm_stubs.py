@@ -131,3 +131,27 @@ class _StubStructured(Runnable):
     async def ainvoke(self, input: Any, config: Any = None, **kwargs: Any) -> Any:
         # Заглушки синхронные и мгновенные; асинхронный контракт графа сохраняем.
         return self.invoke(input, config)
+
+
+# ---------- Хелперы сценариев (тесты, демо, eval) ----------
+
+
+def tool_call(name: str, args: dict, call_id: str) -> AIMessage:
+    """AIMessage с обычным tool call доменного инструмента."""
+    return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": call_id}])
+
+
+def struct_tool_call(name: str, args: dict, call_id: str) -> AIMessage:
+    """AIMessage с tool call структурированного выхода (ToolStrategy)."""
+    return AIMessage(content="", tool_calls=[{"name": name, "args": args, "id": call_id}])
+
+
+def scenario_of(**roles) -> StubScenario:
+    """Сценарий заглушек: ключи ролей → списки структурных ответов или RoleScript."""
+    scripts: dict[str, RoleScript] = {}
+    for key, value in roles.items():
+        if isinstance(value, RoleScript):
+            scripts[key] = value
+        else:
+            scripts[key] = RoleScript(raw=[], structured=list(value))
+    return StubScenario(scripts)
