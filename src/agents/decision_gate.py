@@ -69,8 +69,10 @@ def apply_report_statuses(plan: dict[str, PlanItem], reports: list[SpecialistRep
                 item.status = report.status  # type: ignore[assignment]
             elif kind == "clarify":
                 item.status = "NEEDS_CLARIFICATION"
-            elif kind in ("escalate", "missing"):
-                item.status = "FAILED"
+            elif kind == "escalate":
+                item.status = "ESCALATED"  # специалист просит человека
+            elif kind == "missing":
+                item.status = "FAILED"  # сбой, включая отсутствие отчёта
             elif kind == "misrouted":
                 pass  # статус не меняется до правила 3
         updated[item_id] = item
@@ -133,6 +135,9 @@ def decide(state: TicketState) -> dict:
             result = step("composer", "QUESTION", "специалист просит уточнение у клиента")
             result["status"] = "WAITING_CLIENT"
             return result
+        for item in in_flight:
+            if kinds.get(item.id) == "clarify":
+                plan[item.id] = item.model_copy(update={"status": "ESCALATED"})
         return step(
             "escalation",
             None,
@@ -143,23 +148,25 @@ def decide(state: TicketState) -> dict:
     # Правило 2: нужен человек — ESCALATE, FAILED с POLICY_FORBIDDEN, сбой
     # после внутреннего повтора (TOOL_ERROR/OTHER, включая отсутствие
     # отчёта), исчерпан бюджет, второй MISROUTED на том же пункте.
-    escalate_items = [item for item in in_flight if item.status == "FAILED"]
-    if escalate_items:
+    human_items = [item for item in in_flight if kinds.get(item.id) in ("escalate", "missing")]
+    if human_items:
         reason = "SPECIALIST_FAILED"
-        for item in escalate_items:
+        for item in human_items:
             report = actual.get(item.id)
             if report is not None and report.failure_kind == "POLICY_FORBIDDEN":
                 reason = "POLICY_FORBIDDEN"
+        for item in human_items:
+            plan[item.id] = item.model_copy(update={"status": "ESCALATED"})
         return step(
             "escalation",
             None,
-            f"сбой специалиста по пунктам {[item.id for item in escalate_items]}",
+            f"сбой специалиста по пунктам {[item.id for item in human_items]}",
             escalation_reason=reason,
         )
 
     # Правило 3: MISROUTED с suggested_intent, перенаправлений у пункта ещё
-    # не было — код меняет интент пункта по статической таблице и возвращает
-    # пункт нужному специалисту в следующей волне. Второй промах (или промах
+    # не было — код меняет интент пункта по статической таблице и запускает
+    # пункт нужному специалисту следующей волной. Второй промах (или промах
     # без подсказки) — эскалация.
     misrouted = [item for item in in_flight if kinds.get(item.id) == "misrouted"]
     if misrouted:
@@ -172,9 +179,11 @@ def decide(state: TicketState) -> dict:
             specialist, money = INTENT_PARTS[report.suggested_intent.intent]
             item.specialist = specialist
             item.money = money
-            item.status = "PENDING"
-            item.wave = None
+            wave_index += 1
+            item.status = "IN_PROGRESS"
+            item.wave = wave_index
             return step("wave", None, f"перенаправление {item.id} по MISROUTED")
+        plan[item.id] = item.model_copy(update={"status": "ESCALATED"})
         return step(
             "escalation",
             None,

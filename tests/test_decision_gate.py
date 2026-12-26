@@ -151,7 +151,10 @@ def test_rule3_misrouted_reroute_once():
     assert rerouted.specialist == "PRODUCT_EXPERT"
     assert rerouted.reroutes == 1
     assert rerouted.source == "reroute"
-    assert rerouted.status == "PENDING"
+    # Пункт запускается следующей волной: IN_PROGRESS с номером волны
+    assert rerouted.status == "IN_PROGRESS"
+    assert rerouted.wave == 1
+    assert result["wave_index"] == 1
 
 
 def test_rule3_second_misrouted_escalates():

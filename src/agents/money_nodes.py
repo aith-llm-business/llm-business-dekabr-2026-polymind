@@ -195,11 +195,17 @@ async def money_pause(state: TicketState, config: RunnableConfig | None = None) 
     store = get_store()
     plan = state.get("plan") or {}
     actual = latest_reports(state.get("reports") or [])
-    by_item = collect_proposed_operations(state)
-    awaiting_actions = [action for item_actions in by_item.values() for action in item_actions]
-    # После money_check у сверхлимитных статус AWAITING_APPROVAL:
-    awaiting = [action for action in awaiting_actions if action.status == "AWAITING_APPROVAL"]
-    if not awaiting:
+    # После money_check сверхлимитные операции имеют статус AWAITING_APPROVAL
+    # в актуальных отчётах пунктов денежной волны.
+    awaiting_by_item: dict[str, list[ActionRecord]] = {}
+    for item in _money_items(plan):
+        report = actual.get(item.id)
+        if report is None:
+            continue
+        awaiting = [action for action in report.actions if action.status == "AWAITING_APPROVAL"]
+        if awaiting:
+            awaiting_by_item[item.id] = awaiting
+    if not awaiting_by_item:
         return {}
 
     ticket_id = state["ticket_id"]
@@ -212,10 +218,11 @@ async def money_pause(state: TicketState, config: RunnableConfig | None = None) 
             "amount": float(action.amount or Decimal("0")),
             "verdict_reason": "AMOUNT_OVER_LIMIT",
         }
-        for action in awaiting
+        for actions in awaiting_by_item.values()
+        for action in actions
     ]
     grounds = []
-    for item_id in by_item:
+    for item_id, _actions in awaiting_by_item.items():
         report = actual.get(item_id)
         grounds.append(
             {

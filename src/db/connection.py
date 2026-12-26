@@ -21,10 +21,14 @@ def open_db(db_path: str | Path, *, ensure_schema: bool = True) -> sqlite3.Conne
 
     isolation_level=None — управление транзакциями явное (BEGIN IMMEDIATE в
     денежном контуре); WAL и busy_timeout включаются по разделу 12.
+    check_same_thread=False: инструменты агентов исполняются в рабочем
+    потоке ToolNode, а соединение создано в потоке event loop; запись
+    сериализуется самим SQLite (WAL + busy_timeout), параллельные пишущие
+    транзакции денежного контура оформлены BEGIN IMMEDIATE.
     """
     path = Path(db_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(path, isolation_level=None, timeout=BUSY_TIMEOUT_MS / 1000)
+    conn = sqlite3.connect(path, isolation_level=None, timeout=BUSY_TIMEOUT_MS / 1000, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")

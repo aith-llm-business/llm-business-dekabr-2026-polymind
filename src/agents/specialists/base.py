@@ -27,6 +27,7 @@ from langchain_core.runnables import RunnableConfig
 
 from agents.config import ROLE_SPECIALIST, load_config
 from agents.llm import STUB_ROLE_KEY, build_chat_model
+from agents.plan import latest_reports, money_part_pending
 from agents.runtime import get_store, logger
 from agents.schemas import PlanItem, SpecialistReport, SpecialistResult
 from agents.state import TicketState
@@ -155,7 +156,7 @@ def normalize_reports(result: SpecialistResult, assignments: list[PlanItem]) -> 
     for item in assignments:
         report = by_item.get(item.id)
         if report is None:
-            reports.append(failed_report(item, detail="специалист не вернул отчёт по пункту"))
+            reports.append(failed_report(item))
             continue
         report = report.model_copy(update={"plan_item_id": item.id})
         if report.status == "FAILED" and report.failure_kind == "NEEDS_INFO":
@@ -173,12 +174,29 @@ async def run_specialist(
     state: TicketState,
     config: RunnableConfig | None,
 ) -> dict:
-    """Узел-обёртка специалиста: задание → агент → отчёты + история сообщений."""
+    """Узел-обёртка специалиста: задание → агент → отчёты + история сообщений.
+
+    Срез задания (раздел 5): ORDERS и PRODUCT_EXPERT берут свои пункты
+    неденежной волны (IN_PROGRESS той же волны); BILLING готовит операции по
+    ВСЕМ пунктам с незакрытой денежной частью денежной волны — у таких
+    пунктов поле specialist указывает готовителя основания (ORDERS или
+    пусто), а не биллинг.
+    """
     plan = state.get("plan") or {}
     wave = state.get("wave_index", 0)
-    assignments = [
-        item for item in plan.values() if item.specialist == name and item.status == "IN_PROGRESS" and item.wave == wave
-    ]
+    if name == "BILLING":
+        actual_reports = latest_reports(state.get("reports") or [])
+        assignments = [
+            item
+            for item in plan.values()
+            if item.money and item.wave == wave and money_part_pending(item, actual_reports.get(item.id))
+        ]
+    else:
+        assignments = [
+            item
+            for item in plan.values()
+            if item.specialist == name and item.status == "IN_PROGRESS" and item.wave == wave
+        ]
     if not assignments:
         return {}
 
