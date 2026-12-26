@@ -1,5 +1,5 @@
 {
-  "run_at": "2026-12-26T17:06:11+00:00",
+  "run_at": "2026-12-26T17:33:16+00:00",
   "stub_run": true,
   "llm_api_used": false,
   "demo_scenarios": {
@@ -10,17 +10,17 @@
         "scenario": "order_status",
         "status": "RESOLVED",
         "ok": true,
-        "ticket_id": "t-9c911a04",
+        "ticket_id": "t-53f2b382",
         "operations": [],
         "approval_request": null,
-        "seconds": 0.71,
+        "seconds": 0.98,
         "needs_services": false
       },
       {
         "scenario": "multi_intent_approval",
         "status": "RESOLVED",
         "ok": true,
-        "ticket_id": "t-39281245",
+        "ticket_id": "t-198f63a8",
         "operations": [
           {
             "kind": "CANCEL_SUBSCRIPTION",
@@ -39,14 +39,14 @@
           }
         ],
         "approval_request": "APPROVED",
-        "seconds": 4.2,
+        "seconds": 5.17,
         "needs_services": false
       },
       {
         "scenario": "refund_rejected",
         "status": "RESOLVED",
         "ok": true,
-        "ticket_id": "t-3ac6678e",
+        "ticket_id": "t-a2a03111",
         "operations": [
           {
             "kind": "REFUND_GOODS",
@@ -55,47 +55,47 @@
           }
         ],
         "approval_request": null,
-        "seconds": 4.28,
+        "seconds": 3.89,
         "needs_services": false
       },
       {
         "scenario": "kb_question",
         "status": "RESOLVED",
         "ok": true,
-        "ticket_id": "t-c8291538",
+        "ticket_id": "t-3ccb19f9",
         "operations": [],
         "approval_request": null,
-        "seconds": 0.89,
+        "seconds": 1.1,
         "needs_services": true
       },
       {
         "scenario": "escalation",
         "status": "ESCALATED",
         "ok": true,
-        "ticket_id": "t-4af9b879",
+        "ticket_id": "t-302da51a",
         "operations": [],
         "approval_request": null,
-        "seconds": 0.7,
+        "seconds": 0.91,
         "needs_services": false
       },
       {
         "scenario": "ask_client",
         "status": "RESOLVED",
         "ok": true,
-        "ticket_id": "t-a6e89365",
+        "ticket_id": "t-d83b1f2b",
         "operations": [],
         "approval_request": null,
-        "seconds": 1.0,
+        "seconds": 1.47,
         "needs_services": false
       },
       {
         "scenario": "repeat_contact",
         "status": "RESOLVED",
         "ok": true,
-        "ticket_id": "t-099c27e9",
+        "ticket_id": "t-094b656c",
         "operations": [],
         "approval_request": null,
-        "seconds": 1.33,
+        "seconds": 1.81,
         "needs_services": false
       }
     ]
@@ -103,7 +103,7 @@
   "mechanics_tests": {
     "command": "-m pytest tests/test_money_contour.py tests/test_approval_flow.py tests/test_ask_client.py tests/test_parallel.py tests/test_specialists.py tests/test_smoke_single_ticket.py tests/test_smoke_multi_intent.py tests/test_policy_money.py tests/test_composer_validation.py tests/test_plan.py tests/test_decision_gate.py -q --no-header",
     "returncode": 0,
-    "tail": "........................................................                 [100%]\n56 passed in 64.32s (0:01:04)"
+    "tail": "........................................................                 [100%]\n56 passed in 71.83s (0:01:11)"
   },
   "errors": []
 }
