@@ -25,6 +25,8 @@ help:
 	@echo "make synth          — регенерация синтетики data/synth с фиксированным seed"
 	@echo "make demo SCENARIO=… — демо-сценарии мультиагентной системы на заглушках"
 	@echo "make eval-agents    — прогон механики сценариев §21 и демо на заглушках"
+	@echo "make economics-run  — прогон пайплайна чекпоинта 3 на моделях по API (нужен ключ в .env, платно)"
+	@echo "make economics      — квантили, стоимость, сервер и график по журналу (без API)"
 	@echo "make memory-prune KEEP=20 — очистка долгосрочной памяти (не более N фактов на клиента)"
 	@echo "make logs / ps      — логи и статус compose-сервисов"
 	@echo "make down           — остановить сервисы"
@@ -125,3 +127,13 @@ else
 memory-prune:
 	uv run $(ENV_FILE) python -m memory.prune
 endif
+
+# ---------- Экономика пайплайна (чекпоинт 3) ----------
+
+.PHONY: economics-run
+economics-run:
+	uv run $(ENV_FILE) python eval/economics/run_pipeline.py
+
+.PHONY: economics
+economics:
+	uv run --with matplotlib python eval/economics/analyze.py
