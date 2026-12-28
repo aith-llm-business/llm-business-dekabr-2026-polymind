@@ -1,0 +1,102 @@
+{
+  "models": {
+    "gpt-oss-20b": {
+      "tariff_usd": 0.00467194,
+      "runs": 86,
+      "solved": 76,
+      "errors": 0,
+      "cost_usd": 0.01006413,
+      "cost_rub": 0.8249829028379999,
+      "per_solved_rub": 0.010855038195236841,
+      "p50_s": 1.4805000000000001,
+      "p95_s": 3.541,
+      "mean_in": 845.1511627906976,
+      "mean_out": 222.84883720930233,
+      "mean_calls": 1.0,
+      "search_p50": 0.322,
+      "reported": 0.01006413
+    },
+    "claude-haiku-5-5": {
+      "tariff_usd": 0.021623,
+      "runs": 86,
+      "solved": 76,
+      "errors": 0,
+      "cost_usd": 0.021623,
+      "cost_rub": 1.7724935298,
+      "per_solved_rub": 0.023322283286842105,
+      "p50_s": 1.966,
+      "p95_s": 3.105,
+      "mean_in": 1225.5232558139535,
+      "mean_out": 257.75581395348837,
+      "mean_calls": 1.0,
+      "search_p50": 0.3385,
+      "reported": null
+    },
+    "gpt-6-luna": {
+      "tariff_usd": 0.0105591,
+      "runs": 86,
+      "solved": 76,
+      "errors": 0,
+      "cost_usd": 0.0105591,
+      "cost_rub": 0.86555688066,
+      "per_solved_rub": 0.011388906324473685,
+      "p50_s": 1.801,
+      "p95_s": 3.09075,
+      "mean_in": 781.8720930232558,
+      "mean_out": 89.18604651162791,
+      "mean_calls": 1.0,
+      "search_p50": 0.316,
+      "reported": null
+    },
+    "gemini-4-hydrogen": {
+      "tariff_usd": 0.389733,
+      "runs": 86,
+      "solved": 76,
+      "errors": 0,
+      "cost_usd": 0.389733,
+      "cost_rub": 31.9474273158,
+      "per_solved_rub": 0.4203608857342105,
+      "p50_s": 3.692,
+      "p95_s": 7.6645,
+      "mean_in": 831.0697674418604,
+      "mean_out": 438.0232558139535,
+      "mean_calls": 1.0,
+      "search_p50": 0.3165,
+      "reported": 0.389733
+    }
+  },
+  "volumes": {
+    "low": 1620.0,
+    "mid": 2160.0,
+    "high": 2700.0
+  },
+  "server": {
+    "fixed_rub": 46689.77777777778,
+    "amortization": 12777.777777777777,
+    "placement": 23912.0,
+    "admin": 10000,
+    "runs_per_s": 12.146350117401514,
+    "solved_capacity_month": 8114891.771458387,
+    "cost_per_solved_at_capacity": 0.005753592172602299,
+    "latency_peak_s": 6.022072551128768
+  },
+  "crossings": [
+    [
+      "gpt-oss-20b",
+      4301208.060075285
+    ],
+    [
+      "claude-haiku-5-5",
+      2001938.54107411
+    ],
+    [
+      "gpt-6-luna",
+      4099583.967728829
+    ],
+    [
+      "gemini-4-hydrogen",
+      111070.69987310667
+    ]
+  ],
+  "shared_fixed": 3000
+}

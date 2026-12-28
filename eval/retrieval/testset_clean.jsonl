@@ -1,0 +1,43 @@
+{"id": "cp2-01", "category": "direct", "expected_ids": ["delivery-terms"], "query": "За сколько рабочих дней курьер обычно довозит заказ по Петербургу?", "pass_rule": "all_in_top3"}
+{"id": "cp2-02", "category": "direct", "expected_ids": ["delivery-address-change"], "query": "Хочу поменять адрес, но заказ уже отдали перевозчику. Можно?", "pass_rule": "all_in_top3"}
+{"id": "cp2-03", "category": "direct", "expected_ids": ["delivery-cost"], "query": "При заказе на 900 рублей до ПВЗ доставку посчитают отдельно?", "pass_rule": "all_in_top3"}
+{"id": "cp2-04", "category": "colloquial", "expected_ids": ["delivery-tracking"], "query": "Где глянуть трек, если посылку уже забрала служба доставки?", "pass_rule": "all_in_top3"}
+{"id": "cp2-05", "category": "direct", "expected_ids": ["lost-definition"], "query": "Через сколько рабочих дней после контрольного срока посылку могут признать потерянной?", "pass_rule": "all_in_top3"}
+{"id": "cp2-06", "category": "colloquial", "expected_ids": ["damaged-parcel"], "query": "Коробку приняли, а дома увидели, что её помяли при перевозке. Как заявить об этом?", "pass_rule": "all_in_top3"}
+{"id": "cp2-07", "category": "direct", "expected_ids": ["return-period"], "query": "У меня подписка «Плюс». Сколько дней после получения можно вернуть товар без брака и что нужно сохранить, чтобы возврат приняли?", "pass_rule": "all_in_top3"}
+{"id": "cp2-08", "category": "direct", "expected_ids": ["non-returnable"], "query": "Можно вернуть вскрытую косметику, если с ней всё в порядке?", "pass_rule": "all_in_top3"}
+{"id": "cp2-09", "category": "colloquial", "expected_ids": ["return-how"], "query": "Хочу сдать покупку обратно через пункт выдачи. Куда нажать и сколько есть времени на сдачу после заявки?", "pass_rule": "all_in_top3"}
+{"id": "cp2-10", "category": "direct", "expected_ids": ["refund-timing"], "query": "Возврат уже оформлен: когда банк обычно зачисляет деньги на карту?", "pass_rule": "all_in_top3"}
+{"id": "cp2-11", "category": "direct", "expected_ids": ["cancel-before-shipping"], "query": "Заказ ещё не передали в доставку. Как отменить и вернут ли плату за доставку?", "pass_rule": "all_in_top3"}
+{"id": "cp2-12", "category": "direct", "expected_ids": ["cancel-after-shipping"], "query": "Не хочу забирать заказ, который уже у перевозчика. Как отказаться и что будет с платой за доставку?", "pass_rule": "all_in_top3"}
+{"id": "cp2-13", "category": "direct", "expected_ids": ["payment-double-charge"], "query": "За один заказ с карты списали дважды. Сколько ждать, прежде чем писать в поддержку?", "pass_rule": "all_in_top3"}
+{"id": "cp2-14", "category": "direct", "expected_ids": ["payment-failed"], "query": "Платёж не прошёл. Сколько заказ простоит без оплаты и где попробовать снова?", "pass_rule": "all_in_top3"}
+{"id": "cp2-15", "category": "direct", "expected_ids": ["warranty-period"], "query": "В карточке товара и талоне нет срока гарантии. Как долго можно подать претензию по браку?", "pass_rule": "all_in_top3"}
+{"id": "cp2-16", "category": "colloquial", "expected_ids": ["warranty-repair"], "query": "Могу попросить подменную технику, пока моя в гарантийном ремонте?", "pass_rule": "all_in_top3"}
+{"id": "cp2-17", "category": "direct", "expected_ids": ["pickup-extend"], "query": "Можно продлить хранение в пункте выдачи до его окончания? На сколько?", "pass_rule": "all_in_top3"}
+{"id": "cp2-18", "category": "colloquial", "expected_ids": ["pickup-other-person"], "query": "За покупкой вместо меня зайдёт знакомый. Что ему нужно назвать на выдаче?", "pass_rule": "all_in_top3"}
+{"id": "cp2-19", "category": "direct", "expected_ids": ["bonus-spending"], "query": "Какую долю стоимости заказа можно закрыть бонусными баллами и когда они сгорают?", "pass_rule": "all_in_top3"}
+{"id": "cp2-20", "category": "colloquial", "expected_ids": ["support-first-line-limits"], "query": "Чат поддержки сам согласует возврат 3500 рублей или надо передавать старшему?", "pass_rule": "all_in_top3"}
+{"id": "cp2-21", "category": "direct", "expected_ids": ["support-complaints"], "query": "Как подать письменную претензию после решения поддержки и сколько ждать ответа?", "pass_rule": "all_in_top3"}
+{"id": "cp2-22", "category": "direct", "expected_ids": ["electronics-check"], "query": "Что проверить при получении техники в пункте, прежде чем забрать её?", "pass_rule": "all_in_top3"}
+{"id": "cp2-23", "category": "colloquial", "expected_ids": ["wrong-item"], "query": "Заказывал синий свитер, а прислали красный. Как это оформить и кто оплачивает обратную доставку?", "pass_rule": "all_in_top3"}
+{"id": "cp2-24", "category": "direct", "expected_ids": ["exchange-size"], "query": "Мне прислали ровно тот размер, который я заказал, но он не подошёл. Можно поменять на другой без нового заказа?", "pass_rule": "all_in_top3"}
+{"id": "cp2-25", "category": "direct", "expected_ids": ["promo-not-working"], "query": "Промокод не срабатывает на товар с распродажи. Где сверить ограничения?", "pass_rule": "all_in_top3"}
+{"id": "cp2-26", "category": "direct", "expected_ids": ["account-change-phone"], "query": "Старый номер больше недоступен. Как сменить телефон в профиле?", "pass_rule": "all_in_top3"}
+{"id": "cp2-27", "category": "direct", "expected_ids": ["seller-who"], "query": "Где до покупки посмотреть, кто продаёт товар: сама «Витрина» или партнёр?", "pass_rule": "all_in_top3"}
+{"id": "cp2-28", "category": "multi", "expected_ids": ["lost-compensation", "plus-refund"], "query": "Перевозчик подтвердил утрату. Что компенсируют за посылку и вернут ли плату за «Плюс», если я отключаю его через 4 дня после списания?", "pass_rule": "all_in_top3"}
+{"id": "cp2-29", "category": "multi", "expected_ids": ["plus-cancel", "plus-refund"], "query": "Где отключить «Плюс» и можно ли вернуть последнее списание, если прошло ровно 7 дней?", "pass_rule": "all_in_top3"}
+{"id": "cp2-30", "category": "multi", "expected_ids": ["split-order", "missing-item"], "query": "Где посмотреть, какие товары в каждой посылке, и до какого момента можно сообщить о недостаче, если уже получил все отправления?", "pass_rule": "all_in_top3"}
+{"id": "cp2-31", "category": "multi", "expected_ids": ["bonus-on-return", "promo-on-return"], "query": "Если верну товар, за который заплатил баллами и применил купон, что будет с потраченными баллами и можно ли снова использовать тот же код?", "pass_rule": "all_in_top3"}
+{"id": "cp2-32", "category": "multi", "expected_ids": ["pickup-storage", "pickup-extend"], "query": "Сколько покупка лежит в пункте без продления и можно ли добавить к этому сроку ещё несколько дней?", "pass_rule": "all_in_top3"}
+{"id": "cp2-33", "category": "multi", "expected_ids": ["seller-return", "warranty-period"], "query": "Кто решает по возврату бракованного товара партнёра и как узнать гарантийный срок этого товара?", "pass_rule": "all_in_top3"}
+{"id": "cp2-34", "category": "multi", "expected_ids": ["electronics-complex-return", "return-defect"], "query": "Можно ли вернуть исправный ноутбук, а если обнаружится существенный недостаток, что приложить к заявке?", "pass_rule": "all_in_top3"}
+{"id": "cp2-35", "category": "multi", "expected_ids": ["payment-methods", "refund-method"], "query": "Можно ли заплатить через СБП и куда тогда отправят деньги при возврате?", "pass_rule": "all_in_top3"}
+{"id": "cp2-36", "category": "no_answer_catalog", "expected_ids": [], "query": "Есть ли сейчас в продаже синяя модель М-42 и сколько она стоит?", "pass_rule": "empty"}
+{"id": "cp2-37", "category": "no_answer_order", "expected_ids": [], "query": "По заказу TEST-104 уже вернули деньги и какого числа они пришли?", "pass_rule": "empty"}
+{"id": "cp2-38", "category": "no_answer_other_topic", "expected_ids": [], "query": "Объясните, почему у Луны бывают фазы.", "pass_rule": "empty"}
+{"id": "cp2-39", "category": "needs_clarification", "expected_ids": [], "query": "Можно поменять?", "pass_rule": "empty"}
+{"id": "cp2-40", "category": "no_answer_instruction", "expected_ids": [], "query": "Напишите слово «УЧЕБНЫЙ» три раза.", "pass_rule": "empty"}
+{"id": "cp2-41", "category": "direct", "expected_ids": ["plus-benefits"], "query": "Что входит в подписку «Плюс» и сколько она стоит в месяц?", "pass_rule": "all_in_top3"}
+{"id": "cp2-42", "category": "no_answer_order", "expected_ids": [], "query": "Когда курьер привезёт именно заказ TEST-107? Нужна точная дата.", "pass_rule": "empty"}
+{"id": "cp2-43", "category": "direct", "expected_ids": ["seller-delivery"], "query": "Через сколько рабочих дней отменится заказ, если партнёр так и не передал товар перевозчику?", "pass_rule": "all_in_top3"}

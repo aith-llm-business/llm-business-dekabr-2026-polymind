@@ -1,0 +1,61 @@
+# Тарифы моделей для расчёта стоимости (чекпоинт 3).
+#
+# Источник цен — публичный каталог OpenRouter (https://openrouter.ai/api/v1/models),
+# выгружен 2026-12-28; цены — $ за 1 млн токенов, без НДС, без пакетного режима.
+# Вызовы идут через курсовой OpenAI-совместимый прокси (LLM_BASE_URL), он
+# проксирует к тем же моделям; тарифы прокси совпадают с прейскурантом
+# провайдера-агрегатора — допущение, отдельного прайса у прокси нет.
+#
+# Кэш: cache_read — цена прочитанных из кэша входных токенов. Кэшированные
+# токены входят в prompt_tokens, поэтому стоимость считается без двойного
+# счёта: (input − cached) × input + cached × cache_read + output × output.
+# Токены рассуждения (reasoning) входят в completion_tokens и оплачиваются
+# по цене выхода.
+
+retrieved_at: "2026-12-28"
+currency_rate:
+  usd_rub: 81.9726
+  source: "ЦБ РФ, официальный курс USD на 29.12.2026 (опубликован 28.12.2026), https://www.cbr-xml-daily.ru/daily_json.js"
+
+# Платные внешние сервисы пайплайна: поиск (Qdrant + FRIDA) работает локально,
+# плата за вызов — 0. Постоянные расходы на них — в server.yaml.
+paid_services_per_run_usd: 0.0
+
+models:
+  gpt-oss-20b:
+    api_model: openai/gpt-oss-20b          # имя у прокси
+    provider_model: openai/gpt-oss-20b     # имя в каталоге OpenRouter
+    open_source: true
+    weights: https://huggingface.co/openai/gpt-oss-20b
+    license: "Apache-2.0 (https://huggingface.co/openai/gpt-oss-20b/blob/main/LICENSE) — коммерческий запуск на своём сервере разрешён; есть usage policy OpenAI"
+    price_url: https://openrouter.ai/openai/gpt-oss-20b
+    input_per_mtok: 0.03
+    output_per_mtok: 0.13
+    cache_read_per_mtok: 0.03
+  claude-haiku-5-5:
+    api_model: claude-haiku-5-5
+    provider_model: anthropic/claude-haiku-5.5
+    open_source: false
+    price_url: https://openrouter.ai/anthropic/claude-haiku-5.5
+    # Прокси отклоняет temperature для этой модели («deprecated for this model»):
+    # параметр не передаётся, работает значение модели по умолчанию.
+    temperature: null
+    input_per_mtok: 0.10
+    output_per_mtok: 0.50
+    cache_read_per_mtok: 0.01
+  gpt-6-luna:
+    api_model: gpt-6-luna
+    provider_model: openai/gpt-6-luna
+    open_source: false
+    price_url: https://openrouter.ai/openai/gpt-6-luna
+    input_per_mtok: 0.10
+    output_per_mtok: 0.50
+    cache_read_per_mtok: 0.01
+  gemini-4-hydrogen:
+    api_model: google/gemini-4-hydrogen
+    provider_model: google/gemini-4-hydrogen
+    open_source: false
+    price_url: https://openrouter.ai/google/gemini-4-hydrogen
+    input_per_mtok: 1.50
+    output_per_mtok: 7.50
+    cache_read_per_mtok: 0.15

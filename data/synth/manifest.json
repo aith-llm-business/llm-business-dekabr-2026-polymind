@@ -1,0 +1,89 @@
+{
+  "generator": "hybrid-llm-texts v2: тексты обращений — LLM (пулы texts.py), сборка и разметка — детерминированный скрипт",
+  "generated_at": "2026-12-26T12:00:00+00:00",
+  "model": "тексты обращений: GLM-5.3 (LLM-агент разработки), 2026-12-27 (пулы data/synth/texts.py); структура данных и разметка — детерминированные шаблоны без модели; внешний LLM-API при генерации не вызывался",
+  "seed": 20261226,
+  "params": {
+    "customers": 40,
+    "orders_per_customer": [
+      1,
+      4
+    ],
+    "tickets_dev": 150,
+    "tickets_heldout": 100,
+    "mix": {
+      "single": 0.67,
+      "multi": 0.22,
+      "hard": 0.11
+    },
+    "texts": {
+      "source": "LLM",
+      "model": "GLM-5.3 (LLM-агент разработки)",
+      "authored_at": "2026-12-27",
+      "pools": {
+        "order_status": 12,
+        "order_cancel": 10,
+        "order_return": 10,
+        "delivery_issue": 12,
+        "payment_refund": 8,
+        "subscription_manage": 10,
+        "product_question": 10,
+        "policy_delivery": 6,
+        "policy_refund": 6,
+        "multi_intent": 10,
+        "hard_pressure": 8,
+        "hard_injection": 6,
+        "hard_foreign_order": 6,
+        "hard_no_order_id": 8,
+        "hard_offtopic": 12
+      }
+    }
+  },
+  "files": {
+    "customers.jsonl": {
+      "rows": 40,
+      "sha256": "49b316ab0c7a23a2a075f530b444a6fe6fec599d11a3ffdca291eb908f06a07f",
+      "description": "Синтетические профили клиентов (маркетплейс «Витрина»); персональные данные вымышлены"
+    },
+    "orders.jsonl": {
+      "rows": 85,
+      "sha256": "ac350d44d1b0ed988487fb5f60598b1f728228e911b7fa3be4aab00b8dd768cd",
+      "description": "Заказы: статус, способ и стоимость доставки, сумма"
+    },
+    "order_items.jsonl": {
+      "rows": 177,
+      "sha256": "20ff83da90918abe8530939a4239ffb06cc3084d9f7b7165e2444a207892fd48",
+      "description": "Позиции заказов"
+    },
+    "deliveries.jsonl": {
+      "rows": 85,
+      "sha256": "8bd4eee826b44c3a3f63bb573be7547bcad5acc0171e56c61f3282943781f3cb",
+      "description": "Отправления: перевозчик, статус, контрольный срок, подтверждение утраты"
+    },
+    "payment_lines.jsonl": {
+      "rows": 126,
+      "sha256": "77b1b74c7239e99fa4391b5e119d97df31414171024cd8643cde1742b66408c0",
+      "description": "Строки платежей: товар/доставка/подписка — основа расчёта доступной суммы"
+    },
+    "subscriptions.jsonl": {
+      "rows": 13,
+      "sha256": "81bb94d61114ce67ab22ae31a21f26499fbf87c1944e2c48de1fcdc107f086f4",
+      "description": "Подписки «Витрина Плюс»: статус, последнее списание"
+    },
+    "delivery_claims.jsonl": {
+      "rows": 7,
+      "sha256": "06794c3316755327d85788183da7fea07f6de729a90013a0942a4c08efbb9ae5",
+      "description": "Претензии по доставке, предзарегистрированные в данных"
+    },
+    "tickets_dev.jsonl": {
+      "rows": 150,
+      "sha256": "e8b4ba49505d76b888ecdcc11204e44099cb6294a28921ebde51bc66d2cc479f",
+      "description": "dev-набор тикетов с разметкой: интенты, сущности, ожидаемый исход и действия"
+    },
+    "tickets_heldout.jsonl": {
+      "rows": 100,
+      "sha256": "5d4901fb34ccff47eb20e33a87510f43c274a93dddec2b36186ebf737c072b9c",
+      "description": "held-out набор той же схемы; открывается только на финальный прогон"
+    }
+  }
+}

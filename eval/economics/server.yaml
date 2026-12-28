@@ -1,0 +1,73 @@
+# Свой сервер для открытой модели gpt-oss-20b (чекпоинт 3, часть 4).
+#
+# Все суммы — ₽ в месяц, если не сказано иное. Строки с source — из источника,
+# строки с assumption — допущение команды. Расчёт — eval/economics/analyze.py.
+
+model: gpt-oss-20b
+serving: "vLLM, веса MXFP4 (13.8 ГБ), один GPU, без prefix caching"
+
+gpu:
+  name: "NVIDIA GeForce RTX 4090 24 ГБ"
+  # Память: веса 13.8 ГБ + KV-кэш. В замере FastGPU на RTX 4090 под KV-кэш
+  # остаётся 139 200 токенов — это 64 одновременных запроса по ~2 200 токенов
+  # (наш запуск: ~1.2–1.5 тыс. входа + до ~0.5 тыс. выхода) с запасом.
+  vram_gb: 24
+  weights_gb: 13.8
+  kv_cache_tokens: 139200
+  memory_source: "https://dev.to/fastgpu/self-hosting-gpt-oss-20b-gpt-oss-120b-muse-glimmer-15-30b-vllm-speed-cloud-gpu-cost-2027-1k9o"
+
+# Производительность — опубликованный замер на сопоставимом профиле нагрузки:
+# vllm bench serve, вход 1 024 токена, выход 512, MXFP4, RunPod, 26.12.2026.
+benchmark:
+  source: "https://fastgpu.co/llm-tokens-per-second ; https://dev.to/fastgpu/self-hosting-gpt-oss-20b-gpt-oss-120b-muse-glimmer-15-30b-vllm-speed-cloud-gpu-cost-2027-1k9o"
+  input_tokens: 1024
+  output_tokens: 512
+  single_user_tok_s: 193.3          # 1 запрос: скорость выхода, TTFT 63 мс
+  concurrency: 64
+  total_output_tok_s: 2706.8        # 64 запроса: суммарно, ~44 ток/с на запрос
+  ttft_s_at_concurrency: 0.431
+  caveat: "замер одного вендора (FastGPU), независимо не перепроверен"
+
+hardware:
+  gpu_rub: 280000
+  gpu_source: "3DNews, «стартовые цены на GeForce RTX 4090 выросли», 2026: «самые доступные варианты от 280 тыс. рублей» — https://3dnews.ru/1115179/"
+  platform_rub: 180000
+  platform_assumption: "CPU уровня Ryzen 9 / Core i7, 64 ГБ ОЗУ, NVMe 2 ТБ, БП 1000 Вт, корпус 4U — оценка команды"
+  lifetime_months: 36
+  lifetime_assumption: "срок службы 3 года, остаточную стоимость не учитываем"
+
+hosting:
+  # Размещение в ЦОДе: доля стойки по зарезервированной мощности. В цену
+  # стойки входят электричество и охлаждение, платим за резерв, а не за
+  # фактическое потребление, поэтому это постоянный расход.
+  rack_rub_per_month: 170800
+  rack_kw: 5
+  rack_source: "iKS-Consulting / 3data: средняя аренда стойки 5 кВт в Москве — 170,8 тыс. ₽/мес, II кв. 2026, без НДС — https://3dnews.ru/1146359/v-rossiyskih-tsodah-rezko-podskochili-tseni-na-razmeshchenie-serverov"
+  reserved_kw: 0.7
+  reserved_kw_assumption: "RTX 4090 до 450 Вт + платформа ~250 Вт под нагрузкой"
+
+maintenance:
+  admin_hours_per_month: 4
+  admin_rub_per_hour: 2500
+  assumption: "обновления, мониторинг, перезапуски vLLM — 4 ч инженера в месяц"
+
+load:
+  # Ожидаемая нагрузка — из чекпоинта 1 (README): 150–250 обращений в день.
+  # Доля обращений с вопросом о правилах/товарах — по разметке dev-набора:
+  # 54 из 150 (PRODUCT_QUESTION или POLICY_QUESTION), data/synth/tickets_dev.jsonl.
+  tickets_per_day_low: 150
+  tickets_per_day_mid: 200
+  tickets_per_day_high: 250
+  kb_question_share: 0.36
+  days_per_month: 30
+  # Предел мощности считаем по пиковому часу: в пиковый час приходит 10% дневного
+  # потока, сервер загружаем не больше чем на 70% от замеренной пропускной способности.
+  peak_hour_share: 0.10
+  max_utilization: 0.70
+  assumption: "доля пикового часа и целевая загрузка — допущения команды"
+
+# Расходы, которые остаются при любом способе запуска модели: поиск (Qdrant +
+# FRIDA на CPU) работает на своей машине и при API, и при своём сервере.
+shared_fixed:
+  search_vps_rub_per_month: 3000
+  assumption: "VPS 4 vCPU / 8 ГБ ОЗУ под Qdrant и embedder — оценка команды"

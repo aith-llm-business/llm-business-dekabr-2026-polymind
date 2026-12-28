@@ -1,0 +1,7 @@
+{"claim_id": "claim-pre-ord-001-03", "ticket_id": "pre-generated", "order_id": "ord-001-03", "kind": "lost_parcel", "status": "registered", "created_at": "2026-12-16T11:00:00+00:00"}
+{"claim_id": "claim-pre-ord-003-04", "ticket_id": "pre-generated", "order_id": "ord-003-04", "kind": "lost_parcel", "status": "registered", "created_at": "2026-12-23T14:00:00+00:00"}
+{"claim_id": "claim-pre-ord-007-03", "ticket_id": "pre-generated", "order_id": "ord-007-03", "kind": "lost_parcel", "status": "registered", "created_at": "2026-12-23T21:00:00+00:00"}
+{"claim_id": "claim-pre-ord-013-02", "ticket_id": "pre-generated", "order_id": "ord-013-02", "kind": "lost_parcel", "status": "registered", "created_at": "2026-12-20T17:00:00+00:00"}
+{"claim_id": "claim-pre-ord-013-03", "ticket_id": "pre-generated", "order_id": "ord-013-03", "kind": "lost_parcel", "status": "registered", "created_at": "2026-12-10T14:00:00+00:00"}
+{"claim_id": "claim-pre-ord-032-03", "ticket_id": "pre-generated", "order_id": "ord-032-03", "kind": "lost_parcel", "status": "registered", "created_at": "2026-12-11T12:00:00+00:00"}
+{"claim_id": "claim-pre-ord-036-02", "ticket_id": "pre-generated", "order_id": "ord-036-02", "kind": "lost_parcel", "status": "registered", "created_at": "2026-12-07T19:00:00+00:00"}

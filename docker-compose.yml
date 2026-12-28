@@ -1,0 +1,110 @@
+# Стек компонента сборки контекста (чекпоинт 2).
+#
+# Постоянные сервисы:  qdrant (векторная база) и embedder (модель FRIDA).
+# Разовые под профилями:
+#   indexer — полная переиндексация базы знаний:  docker compose --profile indexing run --rm indexer
+#   eval    — прогон метрик (сейчас поиск, позже всё приложение):
+#             docker compose --profile eval run --rm eval
+#
+# Конфиг берётся из .env (см. .env.example): EMBEDDING_MODEL, EMBEDDING_DEVICE
+# задают модель и устройство embedder'а; indexer и eval получают .env целиком
+# через env_file (required: false — цели работают и без .env, на дефолтах кода),
+# но URL в environment перекрывают хостовые значения из .env: внутри
+# compose-сети контейнеры ходят по именам сервисов.
+
+# Ротация логов на docker-драйвере: без лимитов json-file растёт бесконечно.
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  qdrant:
+    image: qdrant/qdrant:v1.14.1
+    logging: *default-logging
+    ports:
+      - "6333:6333"   # REST + встроенный dashboard на /dashboard
+      - "6334:6334"   # gRPC
+    volumes:
+      - qdrant_storage:/qdrant/storage
+
+  embedder:
+    build:
+      context: .
+      dockerfile: services/embedder/Dockerfile
+    logging: *default-logging
+    environment:
+      - EMBEDDING_MODEL=${EMBEDDING_MODEL:-ai-forever/FRIDA}
+      # cpu|cuda: cuda требует CUDA-образа и nvidia-container-toolkit на хосте
+      - EMBEDDING_DEVICE=${EMBEDDING_DEVICE:-cpu}
+      # Средняя длина фрагмента корпуса в токенах BM25 (нормировка длины);
+      # перемерять при изменении корпуса (см. комментарий в services/embedder/app.py)
+      - EMBEDDING_SPARSE_AVG_LEN=${EMBEDDING_SPARSE_AVG_LEN:-37}
+      - HF_HOME=/app/cache
+    volumes:
+      # Кэш весов модели: без него контейнер качает ~3.3 ГБ при каждом пересоздании
+      - embedder_cache:/app/cache
+    ports:
+      - "8100:8100"
+    # Модель загружается в lifespan до начала приёма запросов, поэтому
+    # healthcheck проходит только когда сервис действительно готов к работе
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8100/health', timeout=5)"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      # Первый старт качает веса ~3.3 ГБ — запас на медленную сеть
+      start_period: 15m
+    restart: unless-stopped
+
+  indexer:
+    build:
+      context: .
+      dockerfile: services/indexer/Dockerfile
+    logging: *default-logging
+    profiles: ["indexing"]
+    # .env целиком; строки environment ниже перекрывают хостовые URL из него
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - QDRANT_URL=http://qdrant:6333
+      - EMBEDDER_URL=http://embedder:8100
+      - KB_DIR=/data/kb
+    volumes:
+      - ./data/kb:/data/kb:ro
+    depends_on:
+      qdrant:
+        condition: service_started
+      embedder:
+        condition: service_healthy
+
+  eval:
+    build:
+      context: .
+      dockerfile: services/eval/Dockerfile
+    logging: *default-logging
+    profiles: ["eval"]
+    # .env целиком; строки environment ниже перекрывают хостовые URL из него
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - QDRANT_URL=http://qdrant:6333
+      - EMBEDDER_URL=http://embedder:8100
+      - KB_DIR=/data/kb
+    volumes:
+      - ./data/kb:/data/kb:ro
+      # Сейчас здесь появятся eval/retrieval/{testset.jsonl,run_eval.py};
+      # позже — наборы и раннеры eval всего приложения
+      - ./eval:/app/eval
+    depends_on:
+      qdrant:
+        condition: service_started
+      embedder:
+        condition: service_healthy
+
+volumes:
+  qdrant_storage:
+  embedder_cache:
