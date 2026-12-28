@@ -141,12 +141,17 @@ class Store:
         approval_request_id: str | None = None,
     ) -> dict[str, Any]:
         """Вставка операции с ключом повтора: повтор с тем же ключом ничего
-        не меняет и возвращает существующую запись (раздел 8, пункт 7)."""
+        не меняет и возвращает существующую запись (раздел 8, пункт 7).
+        Пропущенную или отклонённую операцию новая заявка возвращает в работу."""
         self.conn.execute(
-            "INSERT OR IGNORE INTO money_operations"
+            "INSERT INTO money_operations"
             " (ticket_id, wave, kind, target_id, retry_key, amount, verdict_reason,"
             "  status, approval_request_id, executed_at, created_at)"
-            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+            " ON CONFLICT(retry_key) DO UPDATE SET wave = excluded.wave, amount = excluded.amount,"
+            " verdict_reason = excluded.verdict_reason, status = excluded.status,"
+            " approval_request_id = excluded.approval_request_id, executed_at = excluded.executed_at"
+            " WHERE money_operations.status IN ('SKIPPED', 'REJECTED_BY_OPERATOR')",
             (
                 ticket_id,
                 wave,
@@ -432,17 +437,28 @@ class Store:
         operator_role: str = "operator",
     ) -> None:
         """Решение оператора: запись в approval_decisions (аудит, раздел 12)
-        и перевод заявки в APPROVED/REJECTED. Возобновляет тикет только
-        владелец claim — проверяет вызывающий код (движок). Подтверждения
+        и перевод заявки в APPROVED/REJECTED. Решает только владелец
+        действующего claim и только один раз. Подтверждения
         сверхлимитных операций — роль «старший оператор» (senior_operator);
         проверка роли против оператора — с аутентификацией, вне MVP."""
+        if any(Decimal(str(op["amount"])) <= 0 for op in edited_operations or []):
+            raise ValueError("Сумма в правке оператора должна быть больше нуля")
         with immediate_transaction(self.conn):
             row = self.conn.execute(
-                "SELECT status, claimed_by, created_at FROM approval_requests WHERE request_id = ?",
+                "SELECT status, claimed_by, claim_expires_at, operations FROM approval_requests WHERE request_id = ?",
                 (request_id,),
             ).fetchone()
             if row is None:
                 raise ValueError(f"Заявка {request_id} не найдена")
+            if decision == "EDIT":
+                requested = {(op["kind"], op["target_id"]) for op in json.loads(row["operations"])}
+                edited = {(op["kind"], op["target_id"]) for op in edited_operations or []}
+                if not edited or not edited <= requested:
+                    raise ValueError(f"Правка заявки {request_id} пустая или не про её операции")
+            if row["status"] != "CLAIMED" or row["claimed_by"] != operator_id:
+                raise ValueError(f"Заявка {request_id} не взята оператором {operator_id} (статус {row['status']})")
+            if datetime.fromisoformat(row["claim_expires_at"]) < datetime.now(UTC):
+                raise ValueError(f"Срок claim по заявке {request_id} истёк")
             self.conn.execute(
                 "INSERT INTO approval_decisions (request_id, decision, edited_operations, operator_id,"
                 " operator_role, created_at)"

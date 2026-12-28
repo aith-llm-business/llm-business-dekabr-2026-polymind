@@ -20,6 +20,14 @@ from db.connection import immediate_transaction
 from db.store import Store
 from tools.policy import MONEY_KINDS, MoneyOperation, evaluate
 
+# Вид операции → вид строки платежа, к которой он применим
+_LINE_KINDS = {
+    "REFUND_GOODS": "goods",
+    "REFUND_DELIVERY": "delivery",
+    "COMPENSATE_DELIVERY": "delivery",
+    "REFUND_SUBSCRIPTION": "subscription",
+}
+
 # Статусы подписки/заказа для предусловий операций
 _PRECONDITION_DAYS = 7  # {#plus-refund}: возврат платежа за подписку
 
@@ -52,6 +60,8 @@ def ticket_limit_left(store: Store, ticket_id: str) -> Decimal:
 def operation_precondition(store: Store, customer_id: str, operation: MoneyOperation) -> bool:
     """Предусловия операций по актуальному состоянию базы.
 
+    - вид операции подходит к строке платежа, строка и подписка — этого
+      клиента: target_id выбирает модель, доверять ему нельзя;
     - CANCEL_SUBSCRIPTION: подписка активна;
     - REFUND_SUBSCRIPTION: правило базы знаний {#plus-refund} — с момента
       последнего списания прошло меньше 7 дней;
@@ -67,15 +77,21 @@ def operation_precondition(store: Store, customer_id: str, operation: MoneyOpera
     line = store.get_payment_line(operation.target_id)
     if operation.kind == "CANCEL_SUBSCRIPTION":
         subscription = store.get_subscription(customer_id)
-        return subscription is not None and subscription["status"] == "active"
+        return (
+            subscription is not None
+            and subscription["subscription_id"] == operation.target_id
+            and subscription["status"] == "active"
+        )
 
-    if line is None or line["customer_id"] != customer_id:
+    if line is None or line["customer_id"] != customer_id or line["kind"] != _LINE_KINDS.get(operation.kind):
         return False
 
     if operation.kind == "REFUND_SUBSCRIPTION":
         subscription = store.get_subscription(customer_id)
         if subscription is None or not subscription.get("last_charge_at"):
             return False
+        if subscription["last_line_id"] != operation.target_id:
+            return False  # возвращается только последний платёж
         charged = datetime.fromisoformat(str(subscription["last_charge_at"]))
         if charged.tzinfo is not None:
             charged = charged.astimezone(UTC).replace(tzinfo=None)
@@ -156,6 +172,11 @@ def apply_operations(
                 results.append(
                     _result(op, Decimal(str(existing["amount"])), "DONE", existing["verdict_reason"], idempotent=True)
                 )
+                continue
+
+            if existing is not None and existing["status"] == "REJECTED_BY_OPERATOR":
+                # Отказ оператора автоматика не отменяет: нужна новая заявка
+                results.append(_result(op, Decimal("0"), "SKIPPED", existing["verdict_reason"]))
                 continue
 
             if existing is not None and existing["status"] == "AWAITING_APPROVAL":
@@ -246,10 +267,15 @@ def _insert_row(
 
     retry_key = f"{ticket_id}:{op.kind}:{op.target_id}"
     store.conn.execute(
-        "INSERT OR IGNORE INTO money_operations"
+        "INSERT INTO money_operations"
         " (ticket_id, wave, kind, target_id, retry_key, amount, verdict_reason, status,"
         "  approval_request_id, executed_at, created_at)"
-        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+        " ON CONFLICT(retry_key) DO UPDATE SET wave = excluded.wave, amount = excluded.amount,"
+        " verdict_reason = excluded.verdict_reason, status = excluded.status,"
+        " approval_request_id = excluded.approval_request_id, executed_at = excluded.executed_at"
+        # Пропущенную операцию можно исполнить позже; остальные строки не трогаем
+        " WHERE money_operations.status = 'SKIPPED'",
         (
             ticket_id,
             wave,

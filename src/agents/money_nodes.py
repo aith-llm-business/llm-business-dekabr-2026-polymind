@@ -25,10 +25,14 @@ from tools.money import (
     operation_precondition,
     ticket_limit_left,
 )
-from tools.policy import evaluate
+from tools.policy import MONEY_KIND_LABELS, evaluate, format_rub
 
 # Отчёт денежного контура: специалист в журнале (specialist_reports)
 CONTOUR_NAME = "MONEY_CONTOUR"
+
+
+# Начало факта о сверхлимитной операции: после решения оператора он устаревает
+AWAITING_PREFIX = "Ждёт подтверждения старшего оператора"
 
 
 def _money_items(plan: dict[str, PlanItem]) -> list[PlanItem]:
@@ -36,7 +40,8 @@ def _money_items(plan: dict[str, PlanItem]) -> list[PlanItem]:
 
 
 def _proposed_from_report(report: SpecialistReport | None) -> list[ActionRecord]:
-    if report is None:
+    # Просит уточнение или человека — предложения ещё не окончательные
+    if report is None or report.status not in ("RESOLVED", "PARTIAL"):
         return []
     return [action for action in report.actions if action.status == "PROPOSED"]
 
@@ -83,11 +88,18 @@ def _evaluate_split(
     immediate: list[ContourOp] = []
     deferred: list[tuple[ActionRecord, Decimal, Decimal, str]] = []
     skipped: list[tuple[ActionRecord, str]] = []
+    seen: set[tuple[str, str]] = set()
+    planned: dict[str, Decimal] = {}  # строка платежа → уже занятая сумма
     for action in operations:
+        if (action.kind, action.target_id) in seen:
+            continue  # та же операция в другом пункте: результат общий
+        seen.add((action.kind, action.target_id))
         op = ContourOp(kind=action.kind, target_id=action.target_id)
-        available = available_amount(store, op)
+        available = available_amount(store, op) - planned.get(op.target_id, Decimal("0"))
         precondition_ok = operation_precondition(store, customer_id, op)
         verdict = evaluate(op, limit_left, available, precondition_ok=precondition_ok)
+        if verdict.allowed or verdict.requires_approval:
+            planned[op.target_id] = planned.get(op.target_id, Decimal("0")) + (verdict.amount or Decimal("0"))
         if verdict.allowed:
             immediate.append(op)
             if verdict.amount is not None:
@@ -145,7 +157,8 @@ async def money_check(state: TicketState, config: RunnableConfig | None = None) 
                             text=(
                                 "Подписка отменена"
                                 if result["kind"] == "CANCEL_SUBSCRIPTION"
-                                else f"Исполнено сразу: {result['kind']} на {result['amount']:.0f} ₽"
+                                else f"Исполнено сразу: {MONEY_KIND_LABELS[result['kind']]},"
+                                f" {format_rub(result['amount'])}"
                             ),
                             source="money_contour",
                         )
@@ -155,7 +168,7 @@ async def money_check(state: TicketState, config: RunnableConfig | None = None) 
                     points.append(
                         ClientPoint(
                             text=(
-                                f"Операция {result['kind']} не исполнена:"
+                                f"Не исполнено ({MONEY_KIND_LABELS[result['kind']]}):"
                                 " возвращать уже нечего или условие не выполнено"
                             ),
                             source="money_contour",
@@ -164,14 +177,11 @@ async def money_check(state: TicketState, config: RunnableConfig | None = None) 
                 continue
             deferred_amount = deferred_map.get((action.kind, action.target_id))
             if deferred_amount is not None:
-                amount, limit = deferred_amount
+                amount, _limit = deferred_amount
                 new_actions.append(action.model_copy(update={"status": "AWAITING_APPROVAL", "amount": amount}))
                 points.append(
                     ClientPoint(
-                        text=(
-                            f"Ждёт подтверждения старшего оператора: {action.kind}"
-                            f" на {amount:.0f} ₽ (лимит тикета {limit:.0f} ₽)"
-                        ),
+                        text=(f"{AWAITING_PREFIX}: {MONEY_KIND_LABELS[action.kind]}, {format_rub(amount)}"),
                         source="money_contour",
                     )
                 )
@@ -191,7 +201,7 @@ async def money_check(state: TicketState, config: RunnableConfig | None = None) 
                 policy_refs=[],
             )
         else:
-            report = _copy_with_actions(report, new_actions, "PARTIAL" if item_partial else "RESOLVED")
+            report = _copy_with_actions(report, new_actions, "PARTIAL" if item_partial else report.status)
             report = report.model_copy(update={"client_points": list(report.client_points) + points})
         updated_reports.append(report)
 
@@ -224,6 +234,8 @@ async def money_pause(state: TicketState, config: RunnableConfig | None = None) 
     ticket_id = state["ticket_id"]
     wave = state.get("wave_index", 0)
 
+    # Одна операция может стоять в двух пунктах: в заявке она одна
+    unique = {(a.kind, a.target_id): a for actions in awaiting_by_item.values() for a in actions}
     operations_payload = [
         {
             "kind": action.kind,
@@ -231,8 +243,7 @@ async def money_pause(state: TicketState, config: RunnableConfig | None = None) 
             "amount": float(action.amount or Decimal("0")),
             "verdict_reason": "AMOUNT_OVER_LIMIT",
         }
-        for actions in awaiting_by_item.values()
-        for action in actions
+        for action in unique.values()
     ]
     grounds = []
     for item_id, _actions in awaiting_by_item.items():
@@ -373,7 +384,7 @@ async def money_execute(state: TicketState, config: RunnableConfig | None = None
                 )
                 points.append(
                     ClientPoint(
-                        text=f"Операция {action.kind} не исполнена: нет записанного решения оператора",
+                        text=f"Не исполнено ({MONEY_KIND_LABELS[action.kind]}): нет записанного решения оператора",
                         source="money_contour",
                     )
                 )
@@ -389,7 +400,7 @@ async def money_execute(state: TicketState, config: RunnableConfig | None = None
                 )
                 points.append(
                     ClientPoint(
-                        text=f"Операция {action.kind} не исполнена: отклонена старшим оператором",
+                        text=f"Не исполнено ({MONEY_KIND_LABELS[action.kind]}): отклонено старшим оператором",
                         source="money_contour",
                     )
                 )
@@ -401,7 +412,8 @@ async def money_execute(state: TicketState, config: RunnableConfig | None = None
                     points.append(
                         ClientPoint(
                             text=(
-                                f"Исполнено после подтверждения оператора: {result['kind']} на {result['amount']:.0f} ₽"
+                                "Исполнено после подтверждения оператора:"
+                                f" {MONEY_KIND_LABELS[result['kind']]}, {format_rub(result['amount'])}"
                             ),
                             source="money_contour",
                         )
@@ -415,12 +427,16 @@ async def money_execute(state: TicketState, config: RunnableConfig | None = None
                     )
                     points.append(
                         ClientPoint(
-                            text=f"Операция {action.kind} не исполнена: возвращать уже нечего или условие не выполнено",
+                            text=(
+                                f"Не исполнено ({MONEY_KIND_LABELS[action.kind]}):"
+                                " возвращать уже нечего или условие не выполнено"
+                            ),
                             source="money_contour",
                         )
                     )
-        new_report = _copy_with_actions(report, new_actions, "PARTIAL" if item_unresolved else "RESOLVED")
-        new_report = new_report.model_copy(update={"client_points": list(new_report.client_points) + points})
+        new_report = _copy_with_actions(report, new_actions, "PARTIAL" if item_unresolved else report.status)
+        facts = [point for point in report.client_points if not point.text.startswith(AWAITING_PREFIX)]
+        new_report = new_report.model_copy(update={"client_points": facts + points})
         updated_reports.append(new_report)
         if item_unresolved:
             rejected_items.add(item_id)

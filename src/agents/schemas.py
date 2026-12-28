@@ -78,6 +78,7 @@ class PlanItem(BaseModel):
     wave: int | None
     source: Literal["classify", "reroute"]
     reroutes: int = 0  # перенаправления MISROUTED; не более одного на пункт
+    money_settled: bool = False  # денежная волна по пункту прошла; ставит decision_gate
     retries: int = 0
 
 

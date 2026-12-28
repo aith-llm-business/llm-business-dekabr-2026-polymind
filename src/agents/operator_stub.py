@@ -32,7 +32,7 @@ from agents.config import ROLE_OPERATOR_SENIOR, load_config
 from agents.engine import RunResult, SupportEngine
 from agents.llm import STUB_SCENARIO_KEY, structured_runner
 from agents.llm_stubs import StubScenario
-from agents.runtime import log_llm_call
+from agents.runtime import LlmCallRecorder, log_llm_call, with_recorder
 from agents.schemas import OperatorDecision
 from db.store import Store
 
@@ -93,14 +93,14 @@ def _llm_operator_decision(
     cfg = load_config()
     config = {"configurable": {STUB_SCENARIO_KEY: scenario}}
     started = time.monotonic()
-    raw: Any = None
+    recorder = LlmCallRecorder()
     decision_model: OperatorDecision | None = None
     error: str | None = None
     try:
         runner = structured_runner(ROLE_OPERATOR_SENIOR, OperatorDecision, cfg, config)
         raw = runner.invoke(
-            {"messages": [HumanMessage(content=_operator_prompt(request, payload))]},
-            config=config,
+            [HumanMessage(content=_operator_prompt(request, payload))],
+            config=with_recorder(config, recorder),
         )
         candidate = raw.get("parsed")
         if isinstance(candidate, OperatorDecision):
@@ -116,7 +116,8 @@ def _llm_operator_decision(
         cfg=cfg,
         valid=decision_model is not None,
         latency_ms=(time.monotonic() - started) * 1000,
-        raw=raw.get("raw") if isinstance(raw, dict) and decision_model is not None else None,
+        recorder=recorder,
+        store=store,
         error=error,
     )
     if decision_model is None:

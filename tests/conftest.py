@@ -7,6 +7,7 @@ LLM (StubScenario) без реальных ключей; сервисы Qdrant/e
 """
 
 import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -17,9 +18,15 @@ if str(SRC) not in sys.path:
 
 from db.store import Store  # noqa: E402
 
-# Фиксированные даты синтетики (в прошлом относительно любых прогонов)
-NOW = "2026-12-26T12:00:00"
-RECENT_CHARGE = "2026-12-23T10:00:00"
+# Списание за подписку — три дня назад от дня прогона: правило «меньше 7 дней»
+RECENT_CHARGE = (datetime.now(UTC) - timedelta(days=3)).replace(tzinfo=None).isoformat(timespec="seconds")
+
+
+@pytest.fixture(autouse=True)
+def _no_live_services(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Тесты не пишут в поднятый Qdrant и не ждут embedder: память деградирует мягко."""
+    monkeypatch.setenv("QDRANT_URL", "http://127.0.0.1:9")
+    monkeypatch.setenv("EMBEDDER_URL", "http://127.0.0.1:9")
 
 
 def seed_fixture_db(db_path: Path) -> Store:

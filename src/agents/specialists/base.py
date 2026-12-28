@@ -1,7 +1,7 @@
 """Обёртка специалистов (разделы 6 и 13): задание, вызов агента, отчёт.
 
 Специалист — агент (модель, инструменты, цикл), собранный через create_agent
-с response_format=SpecialistResult. Агент вызывается внутри узла-обёртки с
+с response_format=ToolStrategy(SpecialistResult). Агент вызывается внутри узла-обёртки с
 передачей родительского config, поэтому чекпойнтер один. В общее состояние
 обёртка пишет только структурированные отчёты и собственную историю
 сообщений. Отчёт — единственное, что специалист пишет в общее состояние.
@@ -23,16 +23,18 @@ from langchain.agents.middleware import (
     ToolErrorMiddleware,
     ToolRetryMiddleware,
 )
+from langchain.agents.structured_output import ToolStrategy
 from langchain_core.messages import AnyMessage, HumanMessage
 from langchain_core.runnables import RunnableConfig
 
 from agents.config import ROLE_SPECIALIST, load_config
 from agents.llm import STUB_ROLE_KEY, build_chat_model
-from agents.plan import latest_reports, money_part_pending
-from agents.runtime import get_store, log_llm_call, logger
+from agents.plan import SPECIALIST_ACTION_KINDS, latest_reports, money_part_pending
+from agents.runtime import LlmCallRecorder, get_store, log_llm_call, logger, with_recorder
 from agents.schemas import PlanItem, SpecialistReport, SpecialistResult
 from agents.state import TicketState
 from tools.orders import SpecialistContext
+from tools.policy import MONEY_KINDS
 
 PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
 
@@ -103,7 +105,7 @@ def build_specialist_agent(tools: list, system_prompt: str, config: RunnableConf
         model,
         tools=list(tools),
         system_prompt=system_prompt,
-        response_format=SpecialistResult,
+        response_format=ToolStrategy(SpecialistResult),
         middleware=[
             ModelCallLimitMiddleware(run_limit=cfg.budgets.specialist_model_calls, exit_behavior="end"),
             *_TOOL_MIDDLEWARE_AFTER_LIMIT,
@@ -123,7 +125,7 @@ def build_task_text(name: str, assignments: list[PlanItem], state: TicketState) 
         if item.intent.entities:
             entities = "; ".join(f"{key}={value}" for key, value in item.intent.entities.items())
             lines.append(f"— сущности: {entities}")
-        if item.money:
+        if item.money and name == "BILLING":
             lines.append("— у пункта есть денежная часть: предложи операции со статусом PROPOSED")
 
     reports = state.get("reports") or []
@@ -171,7 +173,40 @@ def failed_report(item: PlanItem, *, failure_kind: str = "OTHER") -> SpecialistR
     )
 
 
-def normalize_reports(result: SpecialistResult, assignments: list[PlanItem]) -> list[SpecialistReport]:
+def _normalize_actions(report: SpecialistReport, name: str) -> SpecialistReport:
+    """Статусы денежных операций ставит только денежный контур: что бы ни
+    написала модель, у BILLING это предложение, а у остальных таких операций нет."""
+    actions = []
+    for action in report.actions:
+        if action.kind in MONEY_KINDS:
+            if name == "BILLING":
+                actions.append(action.model_copy(update={"status": "PROPOSED"}))
+        elif name == "BILLING" and action.kind not in SPECIALIST_ACTION_KINDS:
+            logger.warning("BILLING: неизвестный вид операции %r — пункт уходит человеку", action.kind)
+            return report.model_copy(update={"status": "FAILED", "failure_kind": "OTHER", "actions": []})
+        else:
+            actions.append(action)
+    return report.model_copy(update={"actions": actions})
+
+
+def with_previous_report(report: SpecialistReport, previous: SpecialistReport | None) -> SpecialistReport:
+    """Отчёт BILLING становится актуальным для пункта: переносим в него факты
+    и действия неденежной части, иначе клиент и оператор их не увидят."""
+    if previous is None:
+        return report
+    known = {point.text for point in report.client_points}
+    return report.model_copy(
+        update={
+            "client_points": [p for p in previous.client_points if p.text not in known] + report.client_points,
+            "policy_refs": list(dict.fromkeys(previous.policy_refs + report.policy_refs)),
+            "actions": [a for a in previous.actions if a.kind in SPECIALIST_ACTION_KINDS] + report.actions,
+        }
+    )
+
+
+def normalize_reports(
+    result: SpecialistResult, assignments: list[PlanItem], name: str = "BILLING"
+) -> list[SpecialistReport]:
     """Приводит отчёты агента к пунктам задания: по пункту без отчёта —
     FAILED (OTHER); FAILED с NEEDS_INFO нормализуется в NEEDS_CLARIFICATION
     (специалист просит данные — это уточнение по правилу 1 раздела 7)."""
@@ -185,7 +220,7 @@ def normalize_reports(result: SpecialistResult, assignments: list[PlanItem]) -> 
         if report is None:
             reports.append(failed_report(item))
             continue
-        report = report.model_copy(update={"plan_item_id": item.id})
+        report = _normalize_actions(report.model_copy(update={"plan_item_id": item.id}), name)
         if report.status == "FAILED" and report.failure_kind == "NEEDS_INFO":
             question = report.clarification_question or "Уточните, пожалуйста, детали вашего обращения"
             report = report.model_copy(update={"status": "NEEDS_CLARIFICATION", "clarification_question": question})
@@ -243,6 +278,7 @@ async def run_specialist(
     context = SpecialistContext(customer_id=state["customer_id"], ticket_id=state["ticket_id"])
 
     started = time.monotonic()
+    recorder = LlmCallRecorder()
     structured: SpecialistResult | None = None
     messages: list[AnyMessage] = []
     last_error: Exception | None = None
@@ -251,7 +287,7 @@ async def run_specialist(
         try:
             result = await agent.ainvoke(
                 {"messages": [HumanMessage(content=task_text)]},
-                config=specialist_config,
+                config=with_recorder(specialist_config, recorder),
                 context=context,
             )
             messages = list(result.get("messages") or [])
@@ -269,16 +305,12 @@ async def run_specialist(
             logger.warning("Специалист %s: отчёта нет после повтора — %s", name, last_error)
         reports = [failed_report(item) for item in assignments]
     else:
-        reports = normalize_reports(structured, assignments)
+        reports = normalize_reports(structured, assignments, name)
+    if name == "BILLING":
+        reports = [with_previous_report(report, actual_reports.get(report.plan_item_id)) for report in reports]
 
-    # Сквозной журнал llm_calls (раздел 16): одна строка на прогон агента;
-    # токены — сумма usage_metadata по сообщениям агентного цикла.
-    tokens_in = tokens_out = 0
-    has_tokens = any(getattr(message, "usage_metadata", None) for message in messages)
-    for message in messages:
-        usage = getattr(message, "usage_metadata", None) or {}
-        tokens_in += int(usage.get("input_tokens") or 0)
-        tokens_out += int(usage.get("output_tokens") or 0)
+    # Сквозной журнал llm_calls (раздел 16): строка на каждый вызов модели в
+    # агентном цикле, включая попытку, которая закончилась сбоем.
     log_llm_call(
         state["ticket_id"],
         node=f"specialist:{name}",
@@ -286,8 +318,8 @@ async def run_specialist(
         cfg=cfg,
         valid=structured is not None,
         latency_ms=latency_ms,
-        input_tokens=tokens_in if has_tokens else None,
-        output_tokens=tokens_out if has_tokens else None,
+        recorder=recorder,
+        agent_loop=True,
         error=None if structured is not None else "структурированный отчёт не получен",
     )
 

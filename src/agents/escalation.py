@@ -19,7 +19,7 @@ from langchain_core.runnables import RunnableConfig
 from agents.config import ROLE_ESCALATION, load_config
 from agents.llm import structured_runner
 from agents.plan import latest_reports
-from agents.runtime import get_store, log_llm_call, logger
+from agents.runtime import LlmCallRecorder, get_store, log_llm_call, logger, with_recorder
 from agents.schemas import EscalationPackage
 from agents.state import TicketState
 
@@ -105,19 +105,17 @@ async def escalation(state: TicketState, config: RunnableConfig | None = None) -
         lines.extend(f"— {question}" for question in open_questions)
 
     started = time.monotonic()
+    recorder = LlmCallRecorder()
     package: EscalationPackage | None = None
-    raw: dict | None = None
     error: str | None = None
     try:
         runner = structured_runner(ROLE_ESCALATION, EscalationPackage, cfg, config)
         raw = await runner.ainvoke(
-            {
-                "messages": [
-                    SystemMessage(content=PROMPT_PATH.read_text(encoding="utf-8")),
-                    HumanMessage(content="\n".join(lines)),
-                ]
-            },
-            config=config,
+            [
+                SystemMessage(content=PROMPT_PATH.read_text(encoding="utf-8")),
+                HumanMessage(content="\n".join(lines)),
+            ],
+            config=with_recorder(config, recorder),
         )
         candidate = raw.get("parsed")
         if isinstance(candidate, EscalationPackage):
@@ -134,7 +132,7 @@ async def escalation(state: TicketState, config: RunnableConfig | None = None) -
         cfg=cfg,
         valid=package is not None,
         latency_ms=(time.monotonic() - started) * 1000,
-        raw=raw.get("raw") if isinstance(raw, dict) and package is not None else None,
+        recorder=recorder,
         error=error,
     )
 

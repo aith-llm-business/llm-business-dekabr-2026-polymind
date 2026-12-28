@@ -7,6 +7,7 @@
 
 import hashlib
 import json
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 from db.connection import open_db
@@ -32,8 +33,27 @@ def default_db_path() -> Path:
     return ARTIFACTS_DIR / "synth.sqlite3"
 
 
+def _today() -> date:
+    return datetime.now(UTC).date()
+
+
 def _schema_fingerprint() -> str:
-    return hashlib.sha256(format_schema_sql().encode("utf-8")).hexdigest()
+    """Отпечаток базы: схема, корпуса и день сборки (даты сдвигаются к нему)."""
+    digest = hashlib.sha256(format_schema_sql().encode("utf-8"))
+    for filename in SOURCES.values():
+        digest.update((SYNTH_DIR / filename).read_bytes())
+    digest.update(_today().isoformat().encode())
+    return digest.hexdigest()
+
+
+def _shift_dates(row: dict, delta: timedelta) -> dict:
+    """Сдвигает даты строки: правила с давностью («меньше 7 дней со списания»)
+    должны срабатывать одинаково в любой день запуска."""
+    shifted = dict(row)
+    for column, value in row.items():
+        if value and (column.endswith("_at") or column == "deadline"):
+            shifted[column] = (datetime.fromisoformat(value) + delta).isoformat()
+    return shifted
 
 
 def _fingerprint_matches(path: Path) -> bool:
@@ -52,9 +72,9 @@ def _fingerprint_matches(path: Path) -> bool:
 def build_synth_db(db_path: Path | None = None, *, force: bool = False) -> Path:
     """Создаёт SQLite из data/synth; возвращает путь к базе.
 
-    Повторный вызов без force не пересобирает существующую базу, если её
-    отпечаток схемы совпадает (данные синтетики неизменяемы между
-    регенерациями); при изменении DDL база перестраивается.
+    Даты корпусов сдвигаются на столько дней, сколько прошло с даты генерации
+    (generated_at в манифесте). Повторный вызов без force не пересобирает базу,
+    если совпадает отпечаток: схема, корпуса и день сборки.
     """
     path = db_path or default_db_path()
     if not force and _fingerprint_matches(path):
@@ -65,9 +85,11 @@ def build_synth_db(db_path: Path | None = None, *, force: bool = False) -> Path:
     # Схема создаётся явно: open_db с ensure_schema=False — база пустая
     conn = open_db(path, ensure_schema=False)
     conn.executescript(format_schema_sql())
+    manifest = json.loads((SYNTH_DIR / "manifest.json").read_text(encoding="utf-8"))
+    delta = _today() - datetime.fromisoformat(manifest["generated_at"]).date()
     for table, filename in SOURCES.items():
-        source = SYNTH_DIR / filename
-        rows = [json.loads(line) for line in source.read_text(encoding="utf-8").splitlines() if line.strip()]
+        lines = (SYNTH_DIR / filename).read_text(encoding="utf-8").splitlines()
+        rows = [_shift_dates(json.loads(line), delta) for line in lines if line.strip()]
         if not rows:
             continue
         columns = list(rows[0].keys())

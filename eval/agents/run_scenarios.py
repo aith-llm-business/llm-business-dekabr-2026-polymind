@@ -48,6 +48,9 @@ MECHANICS_TESTS = [
     "tests/test_composer_validation.py",
     "tests/test_plan.py",
     "tests/test_decision_gate.py",
+    "tests/test_pr4_regressions.py",
+    "tests/test_pr4_recheck.py",
+    "tests/test_live_model_path.py",
 ]
 
 

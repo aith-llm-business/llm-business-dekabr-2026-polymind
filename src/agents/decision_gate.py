@@ -124,13 +124,21 @@ def decide(state: TicketState) -> dict:
             "wave_index": wave_index,
         }
 
+    kinds = {item.id: _classify_report(actual.get(item.id)) for item in in_flight}
+
+    # BillingAgent отчитался по пункту: денежная часть закрыта, даже если
+    # операций он не предложил, — иначе волна повторялась бы до recursion_limit.
+    previous = state.get("next_step")
+    if previous is not None and previous.action == "billing":
+        for item in in_flight:
+            if item.money and kinds[item.id] == "done":
+                item.money_settled = True
+
     # Проверка до правил (раздел 7): сверхлимитные операции → composer
     # WAITING_APPROVAL; вопрос клиенту или эскалация по соседнему пункту
     # увели бы поток раньше, чем money_pause записал заявку.
     if has_awaiting_approval(plan, reports):
         return step("composer", "WAITING_APPROVAL", "денежный контур ждёт подтверждения оператора")
-
-    kinds = {item.id: _classify_report(actual.get(item.id)) for item in in_flight}
 
     # Правило 1: нужна информация от клиента (NEEDS_CLARIFICATION или
     # FAILED с NOT_FOUND); не более 2 раундов вопросов на тикет вместе
@@ -178,17 +186,21 @@ def decide(state: TicketState) -> dict:
     if misrouted:
         item = misrouted[0]
         report = actual.get(item.id)
-        if item.reroutes == 0 and report is not None and report.suggested_intent is not None:
+        suggested = report.suggested_intent if report is not None else None
+        # OTHER специалиста не имеет: такой пункт отдаём человеку
+        if item.reroutes == 0 and suggested is not None and suggested.intent != "OTHER":
             item.reroutes += 1
             item.source = "reroute"
-            item.intent = report.suggested_intent
-            specialist, money = INTENT_PARTS[report.suggested_intent.intent]
+            item.intent = suggested
+            specialist, money = INTENT_PARTS[suggested.intent]
             item.specialist = specialist
             item.money = money
             wave_index += 1
             item.status = "IN_PROGRESS"
             item.wave = wave_index
-            return step("wave", None, f"перенаправление {item.id} по MISROUTED")
+            # Чисто денежный интент готовит сразу BillingAgent
+            action = "wave" if specialist else "billing"
+            return step(action, None, f"перенаправление {item.id} по MISROUTED")
         plan[item.id] = item.model_copy(update={"status": "ESCALATED"})
         return step(
             "escalation",
@@ -201,7 +213,7 @@ def decide(state: TicketState) -> dict:
     fan = pending_specialist_wave(plan)
     if fan:
         wave_index += 1
-        for items in fan.values():  # noqa: B007 — срез пунктов специалиста  # noqa: B007 — срез пунктов специалиста
+        for items in fan.values():
             for item in items:
                 item.status = "IN_PROGRESS"
                 item.wave = wave_index

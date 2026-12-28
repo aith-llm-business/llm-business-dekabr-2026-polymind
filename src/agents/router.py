@@ -18,7 +18,7 @@ from langchain_core.runnables import RunnableConfig, RunnableLambda
 from agents.config import ROLE_ROUTER, load_config
 from agents.llm import structured_runner
 from agents.plan import build_plan, latest_reports, merge_plan
-from agents.runtime import get_store, log_llm_call, logger, message_tokens
+from agents.runtime import LlmCallRecorder, get_store, log_llm_call, logger, with_recorder
 from agents.schemas import Classification, ClassifyOutput, Counters, IntentItem
 from agents.state import TicketState
 
@@ -46,7 +46,22 @@ def validate_classify_output(raw: dict) -> dict:
 
 def _build_messages(state: TicketState, new_texts: list[str]) -> list:
     context = state.get("context")
-    lines: list[str] = ["Обращение клиента:"]
+    lines: list[str] = []
+    previous = (state.get("client_messages") or [])[: -len(new_texts) or None]
+    if previous:
+        lines.append("Ранее клиент писал:")
+        lines.extend(f"— {message.text}" for message in previous)
+        question = _last_question(state)
+        if question:
+            lines.append(f"Мы спросили: {question}")
+        lines.append("Темы в работе:")
+        for item in (state.get("plan") or {}).values():
+            entities = ", ".join(f"{key}={value}" for key, value in item.intent.entities.items())
+            lines.append(f"— {item.intent.intent} ({entities or 'без сущностей'}), статус {item.status}")
+        lines.append("")
+        lines.append("Новое сообщение клиента:")
+    else:
+        lines.append("Обращение клиента:")
     lines.extend(f"— {text}" for text in new_texts)
     if context is not None:
         facts = []
@@ -67,6 +82,15 @@ def _build_messages(state: TicketState, new_texts: list[str]) -> list:
     return [SystemMessage(content=PROMPT_PATH.read_text(encoding="utf-8")), HumanMessage(content="\n".join(lines))]
 
 
+def _last_question(state: TicketState) -> str | None:
+    """Вопрос, на который отвечает клиент: из роутера или от специалистов."""
+    classification = state.get("classification")
+    if classification is not None and classification.route == "ASK_CLIENT":
+        return classification.question
+    reports = latest_reports(state.get("reports") or []).values()
+    return "; ".join(report.clarification_question for report in reports if report.clarification_question) or None
+
+
 async def router(state: TicketState, config: RunnableConfig | None = None) -> dict:
     store = get_store()
     cfg = load_config()
@@ -83,9 +107,9 @@ async def router(state: TicketState, config: RunnableConfig | None = None) -> di
 
     started = time.monotonic()
     valid = False
+    error: str | None = None
     output: ClassifyOutput | None = None
-    input_tokens = output_tokens = None
-    used_model = cfg.model_spec(ROLE_ROUTER).model
+    recorder = LlmCallRecorder()
     try:
         runner = structured_runner(
             ROLE_ROUTER,
@@ -94,13 +118,13 @@ async def router(state: TicketState, config: RunnableConfig | None = None) -> di
             config,
             validator=RunnableLambda(validate_classify_output),
         )
-        raw = await runner.ainvoke({"messages": prompt_messages}, config=config)
+        raw = await runner.ainvoke(prompt_messages, config=with_recorder(config, recorder))
         candidate = raw["parsed"]
         if isinstance(candidate, ClassifyOutput):
             output = candidate
             valid = True
-            input_tokens, output_tokens = message_tokens(raw.get("raw"))
     except Exception as exc:  # noqa: BLE001 — фолбэк маршрута по разделу 4
+        error = f"{type(exc).__name__}: {exc}"[:200]
         logger.warning("Классификация не удалась (%s) — маршрут ESCALATE", exc)
 
     latency_ms = (time.monotonic() - started) * 1000
@@ -113,9 +137,8 @@ async def router(state: TicketState, config: RunnableConfig | None = None) -> di
         cfg=cfg,
         valid=valid,
         latency_ms=latency_ms,
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
-        error=None if valid else "выход классификации не прошёл валидацию",
+        recorder=recorder,
+        error=error,
     )
 
     counters = counters.model_copy()
@@ -157,15 +180,16 @@ async def router(state: TicketState, config: RunnableConfig | None = None) -> di
     else:
         plan = build_plan(classification)
 
+    last_call = recorder.calls[-1] if recorder.calls else None
     store.log_router_call(
         ticket_id=state["ticket_id"],
-        model=used_model,
+        model=(last_call.model if last_call else None) or cfg.model_spec(ROLE_ROUTER).model,
         route=route,
         output=classification.model_dump(mode="json"),
         valid=valid,
         latency_ms=latency_ms,
-        input_tokens=input_tokens,
-        output_tokens=output_tokens,
+        input_tokens=sum(call.input_tokens or 0 for call in recorder.calls) or None,
+        output_tokens=sum(call.output_tokens or 0 for call in recorder.calls) or None,
     )
 
     return {

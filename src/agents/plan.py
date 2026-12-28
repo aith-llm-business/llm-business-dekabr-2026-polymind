@@ -26,11 +26,14 @@ INTENT_PARTS: dict[Intent, tuple[SpecialistName | None, bool]] = {
 
 # Действия specialists вне денег: фиксация статуса, претензия, отмена заказа.
 # Они не мешают признаку «денежная часть не исполнена».
-_SPECIALIST_ACTION_KINDS = {"REGISTER_CLAIM", "CANCEL_ORDER"}
+SPECIALIST_ACTION_KINDS = {"REGISTER_CLAIM", "CANCEL_ORDER"}
 
 # Действие исполнено; денежная часть пункта считается закрытой, когда все
 # денежные действия последнего отчёта в терминальных статусах.
 _SETTLED_ACTION_STATUSES = {"DONE", "SKIPPED", "REJECTED_BY_OPERATOR"}
+
+# Пункт отозван клиентом или уже передан человеку: деньги по нему не готовим
+_NO_MONEY_ITEM_STATUSES = {"WITHDRAWN", "ESCALATED", "FAILED"}
 
 
 def make_plan_item(item_id: str, intent_item: IntentItem, *, source: str = "classify") -> PlanItem:
@@ -66,8 +69,8 @@ def merge_plan(
     """Правила слияния при полной пересборке классификации (раздел 4).
 
     Возвращает обновлённый план и список человекочитаемых заметок о слиянии
-    (для журнала). Интенты сопоставляются по значению интента: перечень
-    закрытый, два пункта с одним интентом не создаются.
+    (для журнала). Пункты сопоставляются по интенту и номеру заказа: два
+    возврата по разным заказам — два пункта.
     """
     notes: list[str] = []
     merged: dict[str, PlanItem] = {item_id: item.model_copy() for item_id, item in plan.items()}
@@ -80,17 +83,18 @@ def merge_plan(
         used_ids.add(f"p{n}")
         return f"p{n}"
 
-    seen_intents: set[str] = set()
+    matched: set[str] = set()
     for intent_item in classification.classification.intents:
         if intent_item.intent == "OTHER":
             continue
-        seen_intents.add(intent_item.intent)
-        existing = _find_by_intent(merged, intent_item.intent)
+        existing = _find_match(merged, intent_item, matched)
         if existing is None:
             item_id = _next_id()
             merged[item_id] = make_plan_item(item_id, intent_item)
+            matched.add(item_id)
             notes.append(f"{item_id}: новый интент {intent_item.intent} → пункт PENDING")
             continue
+        matched.add(existing.id)
         if existing.status in ("RESOLVED", "PARTIAL", "FAILED", "ESCALATED"):
             notes.append(f"{existing.id}: интент {intent_item.intent} остался, статус {existing.status} сохранён")
         elif existing.status in ("PENDING", "NEEDS_CLARIFICATION", "WITHDRAWN", "IN_PROGRESS"):
@@ -98,10 +102,11 @@ def merge_plan(
             # специалист получит новый текст клиента.
             existing.status = "PENDING"
             existing.intent = intent_item
+            existing.money_settled = False
             notes.append(f"{existing.id}: интент {intent_item.intent} возвращён в PENDING")
 
     for item in merged.values():
-        if item.intent.intent in seen_intents or item.status == "WITHDRAWN":
+        if item.id in matched or item.status == "WITHDRAWN":
             continue
         if _actions_done(latest_reports.get(item.id)):
             # Интент исчез, но действие уже выполнено — оставляем как есть;
@@ -114,9 +119,15 @@ def merge_plan(
     return merged, notes
 
 
-def _find_by_intent(plan: dict[str, PlanItem], intent: str) -> PlanItem | None:
-    for item in plan.values():
-        if item.intent.intent == intent:
+def _find_match(plan: dict[str, PlanItem], intent_item: IntentItem, matched: set[str]) -> PlanItem | None:
+    """Свободный пункт с тем же интентом; разные номера заказа — разные пункты."""
+    order_id = intent_item.entities.get("order_id")
+    same_intent = [i for i in plan.values() if i.intent.intent == intent_item.intent and i.id not in matched]
+    for item in same_intent:
+        if item.intent.entities.get("order_id") == order_id:
+            return item
+    for item in same_intent:
+        if order_id is None or item.intent.entities.get("order_id") is None:
             return item
     return None
 
@@ -140,7 +151,7 @@ def money_part_pending(item: PlanItem, report: SpecialistReport | None) -> bool:
     """Денежная часть пункта ещё не закрыта: у пункта есть денежная часть и
     последний отчёт либо без денежных действий (BillingAgent ещё не готовил
     операции), либо с незакрытыми денежными действиями."""
-    if not item.money:
+    if not item.money or item.money_settled or item.status in _NO_MONEY_ITEM_STATUSES:
         return False
     if report is None:
         return True

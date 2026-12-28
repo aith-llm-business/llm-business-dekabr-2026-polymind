@@ -98,7 +98,7 @@ class StubChatModel(BaseChatModel):
         return ChatResult(generations=[ChatGeneration(message=message)])
 
     def with_structured_output(self, schema: type[BaseModel], *, include_raw: bool = False, **kwargs: Any) -> Runnable:
-        return _StubStructured(schema=schema, script=self.script, include_raw=include_raw)
+        return _StubStructured(schema, self.script, include_raw, self.model_name)
 
 
 class _StubStructured(Runnable):
@@ -109,28 +109,33 @@ class _StubStructured(Runnable):
     parsed. with_retry/with_fallbacks навешиваются снаружи как на любой Runnable.
     """
 
-    def __init__(self, schema: type[BaseModel], script: RoleScript, include_raw: bool) -> None:
+    def __init__(self, schema: type[BaseModel], script: RoleScript, include_raw: bool, model_name: str) -> None:
         super().__init__()
         self.schema = schema
         self.script = script
         self.include_raw = include_raw
+        self.model_name = model_name
 
-    def invoke(self, input: Any, config: Any = None, **kwargs: Any) -> Any:
+    def _next(self) -> tuple[BaseModel, "StubChatModel"]:
+        """Записанный объект и модель, которая вернёт его JSON: вызов идёт через
+        чат-модель, чтобы вход проверялся, а колбэки (журнал llm_calls) работали
+        как с живой."""
         if not self.script.structured:
             raise StubScriptExhausted("Сценарий заглушки исчерпан (structured): добавьте ответы в StubScenario")
         item = self.script.structured.pop(0)
-        if isinstance(item, self.schema):
-            parsed = item
-        else:
-            parsed = self.schema.model_validate(item.model_dump())
-        if self.include_raw:
-            raw = AIMessage(content=json.dumps(json.loads(parsed.model_dump_json()), ensure_ascii=False))
-            return {"raw": raw, "parsed": parsed}
-        return parsed
+        parsed = item if isinstance(item, self.schema) else self.schema.model_validate(item.model_dump())
+        raw = AIMessage(content=json.dumps(json.loads(parsed.model_dump_json()), ensure_ascii=False))
+        return parsed, StubChatModel(model_name=self.model_name, script=RoleScript(raw=[raw]))
+
+    def invoke(self, input: Any, config: Any = None, **kwargs: Any) -> Any:
+        parsed, model = self._next()
+        raw = model.invoke(input, config)
+        return {"raw": raw, "parsed": parsed} if self.include_raw else parsed
 
     async def ainvoke(self, input: Any, config: Any = None, **kwargs: Any) -> Any:
-        # Заглушки синхронные и мгновенные; асинхронный контракт графа сохраняем.
-        return self.invoke(input, config)
+        parsed, model = self._next()
+        raw = await model.ainvoke(input, config)
+        return {"raw": raw, "parsed": parsed} if self.include_raw else parsed
 
 
 # ---------- Хелперы сценариев (тесты, демо, eval) ----------

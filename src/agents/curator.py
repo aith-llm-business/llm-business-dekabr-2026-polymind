@@ -15,7 +15,7 @@ from langchain_core.runnables import RunnableConfig
 from agents.config import ROLE_CURATOR, load_config
 from agents.llm import structured_runner
 from agents.plan import latest_reports
-from agents.runtime import log_llm_call, logger
+from agents.runtime import LlmCallRecorder, log_llm_call, logger, with_recorder
 from agents.schemas import CuratedFact, CuratorOutput
 from agents.state import TicketState
 
@@ -43,19 +43,17 @@ async def curator(state: TicketState, config: RunnableConfig | None = None) -> d
     """Узел куратора: факты в долгосрочную память (раздел 11)."""
     cfg = load_config()
     facts: list[CuratedFact] = []
-    raw: dict | None = None
     error: str | None = None
     started = time.monotonic()
+    recorder = LlmCallRecorder()
     try:
         runner = structured_runner(ROLE_CURATOR, CuratorOutput, cfg, config)
         raw = await runner.ainvoke(
-            {
-                "messages": [
-                    SystemMessage(content=PROMPT_PATH.read_text(encoding="utf-8")),
-                    HumanMessage(content=ticket_digest(state)),
-                ]
-            },
-            config=config,
+            [
+                SystemMessage(content=PROMPT_PATH.read_text(encoding="utf-8")),
+                HumanMessage(content=ticket_digest(state)),
+            ],
+            config=with_recorder(config, recorder),
         )
         parsed = raw.get("parsed")
         if isinstance(parsed, CuratorOutput):
@@ -72,7 +70,7 @@ async def curator(state: TicketState, config: RunnableConfig | None = None) -> d
         cfg=cfg,
         valid=error is None,
         latency_ms=(time.monotonic() - started) * 1000,
-        raw=raw.get("raw") if isinstance(raw, dict) and error is None else None,
+        recorder=recorder,
         error=error,
     )
 

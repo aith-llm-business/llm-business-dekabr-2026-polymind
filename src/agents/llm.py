@@ -97,7 +97,9 @@ def structured_runner(
     """
 
     def _chain(model: BaseChatModel) -> Runnable:
-        chain: Runnable = model.with_structured_output(schema, include_raw=True)
+        # function_calling, а не строгий json_schema: в схемах есть свободный
+        # словарь entities, строгий режим таких полей не допускает
+        chain: Runnable = model.with_structured_output(schema, method="function_calling", include_raw=True)
         if validator is not None:
             chain = chain | validator
         return chain

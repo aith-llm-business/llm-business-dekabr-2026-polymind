@@ -105,8 +105,11 @@ class SupportEngine:
         self._started_at.setdefault(ticket_id, time.monotonic())
         config = self._run_config(ticket_id, scenario)
         state = self._initial_state(ticket_id, customer_id, text)
-        result = await self._invoke(ticket_id, state, config, scenario)
-        return result
+        self._busy.add(ticket_id)
+        try:
+            return await self._invoke(ticket_id, state, config, scenario)
+        finally:
+            self._busy.discard(ticket_id)
 
     async def respond(self, ticket_id: str, text: str, *, scenario: Any = None) -> RunResult:
         """Новое сообщение клиента: в очередь, если тикет занят или на паузе
@@ -145,9 +148,13 @@ class SupportEngine:
         values = dict(snapshot.values)
         status = values.get("status", "ACTIVE")
         responses = [self._format_response(r) for r in values.get("responses", [])]
+        direct = self._direct_message(values, status)
+        if direct:
+            responses.append(direct)
         self._record_outcome(ticket_id, values, status)
-        drained = self.store.inbox_drain(ticket_id)
-        if drained and not interrupts:
+        # На паузе очередь не трогаем: сообщения дождутся решения оператора
+        drained = [] if interrupts else self.store.inbox_drain(ticket_id)
+        if drained:
             # Очередь сообщений тикета обрабатывается после завершения
             # активного запуска (раздел 12, правило 1).
             follow = {"client_messages": [ClientMessage(text=text) for text in drained], "status": "ACTIVE"}
@@ -159,6 +166,16 @@ class SupportEngine:
             interrupts=[intr.value for intr in interrupts],
             responses=responses,
         )
+
+    def _direct_message(self, values: dict, status: str) -> str | None:
+        """Текст клиенту мимо композера: вопрос роутера или уведомление об
+        эскалации (раздел 9)."""
+        if status == "WAITING_CLIENT":
+            classification = values.get("classification")
+            return classification.question if classification and classification.route == "ASK_CLIENT" else None
+        if status == "ESCALATED" and values.get("escalation"):
+            return values["escalation"].client_notice
+        return None
 
     def _format_response(self, response: Any) -> str:
         """ComposedResponse → текст для клиента (intro + секции + outro).

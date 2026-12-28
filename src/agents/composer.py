@@ -19,7 +19,7 @@ from langchain_core.runnables import RunnableConfig
 from agents.config import ROLE_COMPOSER, load_config
 from agents.llm import structured_runner
 from agents.plan import latest_reports
-from agents.runtime import log_llm_call, logger, message_tokens
+from agents.runtime import LlmCallRecorder, log_llm_call, logger, with_recorder
 from agents.schemas import (
     ClassifyOutput,
     ComposedResponse,
@@ -30,8 +30,12 @@ from agents.state import TicketState
 
 PROMPT_PATH = Path(__file__).parent / "prompts" / "composer.md"
 
-_AMOUNT_RE = re.compile(r"(\d[\d\s]*)\s*(?:₽|руб)")
-_DATE_RE = re.compile(r"\d{1,2}[./]\d{1,2}(\.\d{2,4})?")
+# Число с разбивкой на тысячи (пробел или неразрывный пробел) и копейками
+_NUMBER = r"(?<!\d)((?:\d{1,3}(?:\s\d{3})+|\d+)(?:[.,]\d{1,2})?)"
+_NUMBER_RE = re.compile(_NUMBER + r"(?!\d)")
+_AMOUNT_RE = re.compile(_NUMBER + r"\s*(?:₽|руб)")
+# Дата вида 05.12 или 05.12.2026, но не сумма с копейками
+_DATE_RE = re.compile(r"(?<!\d)\d{1,2}[./]\d{1,2}(?:\.\d{2,4})?(?!\d|\s*(?:₽|руб))")
 # Обещания сроков и условий: если фраза не из client_points, у пункта должна
 # быть опора на правила базы знаний (policy_refs), иначе это обещание вне политики
 _PROMISE_RE = re.compile(r"(рабоч\w*\s+дн\w*|календарн\w*\s+дн\w*|в течение \w+|до \d+ \w+)", re.IGNORECASE)
@@ -77,7 +81,7 @@ def _validate_response(state: TicketState, response: ComposedResponse) -> list[s
         report = actual.get(section.plan_item_id)
         known_texts = " ".join(point.text for point in report.client_points) if report else ""
         for match in _AMOUNT_RE.finditer(section.text):
-            amount = Decimal(match.group(1).replace(" ", ""))
+            amount = _parse_amount(match.group(1))
             if _amount_known(known_texts, amount):
                 continue
             remarks.append(f"сумма {match.group(0)!r} в секции {section.plan_item_id} не из client_points")
@@ -97,6 +101,14 @@ def _validate_response(state: TicketState, response: ComposedResponse) -> list[s
                 " не из client_points и без policy_refs"
             )
 
+    # Вступление, концовка и секция «вне компетенции»: сумма должна быть хотя
+    # бы в одном отчёте
+    all_facts = " ".join(point.text for report in actual.values() for point in report.client_points)
+    free_text = [response.intro, response.outro, *(s.text for s in response.sections if s.plan_item_id is None)]
+    for match in _AMOUNT_RE.finditer("\n".join(free_text)):
+        if not _amount_known(all_facts, _parse_amount(match.group(1))):
+            remarks.append(f"сумма {match.group(0)!r} вне секций пунктов не из client_points")
+
     # QUESTION: вопросы специалистов должны дойти до клиента
     if mode == "QUESTION":
         questions = [report.clarification_question for report in actual.values() if report.clarification_question]
@@ -107,13 +119,13 @@ def _validate_response(state: TicketState, response: ComposedResponse) -> list[s
     return remarks
 
 
+def _parse_amount(text: str) -> Decimal:
+    return Decimal(re.sub(r"\s", "", text).replace(",", "."))
+
+
 def _amount_known(text: str, amount: Decimal) -> bool:
-    """Проверяет, что сумма встречается в тексте фактов (₽-числа)."""
-    for match in _AMOUNT_RE.finditer(text):
-        if Decimal(match.group(1).replace(" ", "")) == amount:
-            return True
-    # Суммы без символа валюты в фактах (число в тексте)
-    return re.search(rf"(?<![\d.]){amount:.0f}(?![\d.,])", text) is not None
+    """Проверяет, что сумма встречается в тексте фактов — с ₽ или без."""
+    return any(_parse_amount(match.group(1)) == amount for match in _NUMBER_RE.finditer(text))
 
 
 def _build_prompt(state: TicketState, mode: str, remarks: list[str]) -> list:
@@ -176,51 +188,35 @@ async def composer(state: TicketState, config: RunnableConfig | None = None) -> 
     mode = (next_step.mode if next_step else "FINAL") or "FINAL"
     cfg = load_config()
 
-    async def attempt(remarks: list[str]) -> tuple[ComposedResponse | None, int | None, int | None]:
+    async def attempt(remarks: list[str]) -> ComposedResponse | None:
         started = time.monotonic()
-        runner = structured_runner(ROLE_COMPOSER, ComposedResponse, cfg, config)
+        recorder = LlmCallRecorder()
+        parsed: ComposedResponse | None = None
+        error: str | None = "выход композера не распознан"
         try:
-            raw = await runner.ainvoke({"messages": _build_prompt(state, mode, remarks)}, config=config)
-            parsed = raw.get("parsed")
-            if isinstance(parsed, ComposedResponse):
-                input_tokens, output_tokens = message_tokens(raw.get("raw"))
-                log_llm_call(
-                    state["ticket_id"],
-                    node="composer",
-                    role=ROLE_COMPOSER,
-                    cfg=cfg,
-                    valid=True,
-                    latency_ms=(time.monotonic() - started) * 1000,
-                    input_tokens=input_tokens,
-                    output_tokens=output_tokens,
-                )
-                return parsed, input_tokens, output_tokens
-            log_llm_call(
-                state["ticket_id"],
-                node="composer",
-                role=ROLE_COMPOSER,
-                cfg=cfg,
-                valid=False,
-                latency_ms=(time.monotonic() - started) * 1000,
-                error="выход композера не распознан",
-            )
+            runner = structured_runner(ROLE_COMPOSER, ComposedResponse, cfg, config)
+            raw = await runner.ainvoke(_build_prompt(state, mode, remarks), config=with_recorder(config, recorder))
+            if isinstance(raw.get("parsed"), ComposedResponse):
+                parsed, error = raw["parsed"], None
         except Exception as exc:  # noqa: BLE001 — повтор по разделу 9
             logger.warning("Композер: попытка не удалась: %s", exc)
-            log_llm_call(
-                state["ticket_id"],
-                node="composer",
-                role=ROLE_COMPOSER,
-                cfg=cfg,
-                valid=False,
-                latency_ms=(time.monotonic() - started) * 1000,
-                error=str(exc)[:200],
-            )
-        return None, None, None
+            error = str(exc)[:200]
+        log_llm_call(
+            state["ticket_id"],
+            node="composer",
+            role=ROLE_COMPOSER,
+            cfg=cfg,
+            valid=parsed is not None,
+            latency_ms=(time.monotonic() - started) * 1000,
+            recorder=recorder,
+            error=error,
+        )
+        return parsed
 
-    response, _tokens_in, _tokens_out = await attempt([])
+    response = await attempt([])
     remarks = _validate_response(state, response) if response is not None else ["выход композера не распознан"]
     if remarks:
-        response2, _tokens_in, _tokens_out = await attempt(remarks)
+        response2 = await attempt(remarks)
         if response2 is not None:
             response = response2
             remarks = _validate_response(state, response)

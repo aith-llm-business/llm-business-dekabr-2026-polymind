@@ -32,6 +32,21 @@ MONEY_KINDS = {
     "COMPENSATE_DELIVERY",
 }
 
+# Названия операций для текстов клиенту: коды видов в ответ не попадают
+MONEY_KIND_LABELS = {
+    "REFUND_GOODS": "возврат за товар",
+    "REFUND_DELIVERY": "возврат за доставку",
+    "REFUND_SUBSCRIPTION": "возврат за подписку",
+    "CANCEL_SUBSCRIPTION": "отмена подписки",
+    "COMPENSATE_DELIVERY": "компенсация доставки",
+}
+
+
+def format_rub(amount: Decimal | float) -> str:
+    """Сумма для текста клиенту: копейки показываем, только если они есть."""
+    value = Decimal(str(amount))
+    return f"{value:.0f} ₽" if value == value.to_integral_value() else f"{value:.2f} ₽"
+
 
 class MoneyOperation(BaseModel):
     """Операция для оценки политикой и исполнения денежным контуром.
